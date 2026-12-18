@@ -1,5 +1,10 @@
 import json
 import logging
+import sys
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 import gradio as gr
 from red_ai.config import LOG_DIR, ensure_runtime_dirs
 from red_ai.diagnostics import run_diagnostics
