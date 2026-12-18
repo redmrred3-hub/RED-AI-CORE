@@ -146,14 +146,18 @@
           </div>
 
           <div class="command-bar-row">
-            <div class="command-input-wrap">
-              <input id="cmdInput" type="text" placeholder="Create a futuristic military vehicle..." />
+            <div class="command-input-wrap" id="cmdDropWrap">
+              <input id="cmdInput" type="text" placeholder="Create a futuristic military vehicle... (or press Ctrl+V to paste an image)" />
               <span id="cmdAttachChip" class="attach-chip hidden">
+                <img id="cmdAttachThumb" class="attach-thumb" alt="Attached" />
                 <span id="cmdAttachName"></span>
                 <button type="button" id="btnCmdClearImg" title="Remove attached image">×</button>
               </span>
               <input id="cmdImageInput" type="file" accept=".png,.jpg,.jpeg,.webp" class="hidden" />
-              <button type="button" class="icon-well-btn" id="btnCmdAttachImg" title="Attach reference image for Image-to-3D">
+              <button type="button" class="icon-well-btn" id="btnCmdPasteImg" title="Paste image from clipboard (or press Ctrl+V)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+              </button>
+              <button type="button" class="icon-well-btn" id="btnCmdAttachImg" title="Browse &amp; attach reference image">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-4.5-4.5L7 20"/></svg>
               </button>
             </div>
@@ -282,8 +286,20 @@
           <div class="card">
             <h2>Image-to-3D (Hunyuan3D-2.1)</h2>
             <p class="muted">Reuses Kaggle dataset shape weights with automatic studio matte cleanup and center framing.</p>
-            <label>Upload Reference Image (PNG / JPG / WEBP)</label>
-            <input type="file" id="i23dFile" accept=".png,.jpg,.jpeg,.webp" />
+            <label>Reference Image (Upload, Drag &amp; Drop, or Ctrl+V Paste)</label>
+            <input type="file" id="i23dFile" accept=".png,.jpg,.jpeg,.webp" class="hidden" />
+            <div id="i23dDropZone" class="paste-drop-zone" tabindex="0">
+              <img id="i23dPreviewImg" class="paste-preview hidden" alt="Reference image preview" />
+              <div id="i23dDropPrompt" class="paste-prompt">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-4.5-4.5L7 20"/></svg>
+                <span>Drop PNG/JPG/WEBP here or press <strong>Ctrl+V</strong> to paste screenshot</span>
+              </div>
+              <div class="row-actions" style="justify-content:center;">
+                <button type="button" class="btn-secondary" id="btnI23dBrowse" style="padding:5px 11px;font-size:0.75rem;">Browse File</button>
+                <button type="button" class="btn-secondary" id="btnI23dPaste" style="padding:5px 11px;font-size:0.75rem;">Paste Clipboard</button>
+                <button type="button" class="btn-outline hidden" id="btnI23dClear" style="padding:5px 10px;font-size:0.75rem;">Clear</button>
+              </div>
+            </div>
             <div class="form-row">
               <div><label>Steps</label><input id="i23dSteps" type="number" value="25" min="10" max="60" /></div>
               <div><label>Guidance</label><input id="i23dGuidance" type="number" value="5.0" step="0.5" /></div>

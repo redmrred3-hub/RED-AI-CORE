@@ -762,6 +762,52 @@ input[type="file"]:hover { border-color: var(--text-sub); }
   gap: 5px;
 }
 
+.attach-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+}
+
+.paste-drop-zone {
+  background: var(--well);
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 148px;
+  text-align: center;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.paste-drop-zone:hover, .paste-drop-zone.drag-over, .command-input-wrap.drag-over {
+  border-color: var(--red);
+  background: #14161e;
+}
+
+.paste-prompt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-sub);
+  font-size: 0.78rem;
+}
+
+.paste-preview {
+  max-height: 156px;
+  max-width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  object-fit: contain;
+  background: #ffffff;
+}
+
 .alert-banner {
   padding: 9px 12px;
   border-radius: 8px;

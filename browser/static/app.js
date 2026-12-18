@@ -1,6 +1,8 @@
 const state = {
   activeMeshPath: null,
   attachedImagePath: null,
+  i23dImageFile: null,
+  i23dPreviewUrl: null,
   viewports: {},
   outputTab: "summary",
 };
@@ -303,22 +305,115 @@ window.addEventListener("DOMContentLoaded", () => {
     b.onclick = () => { document.getElementById("cmdInput").value = b.dataset.prompt; };
   });
 
-  document.getElementById("btnCmdAttachImg").onclick = () => document.getElementById("cmdImageInput").click();
-  document.getElementById("cmdImageInput").onchange = async (e) => {
-    const file = e.target.files[0];
+  async function attachDashboardImageFile(file) {
     if (!file) return;
+    const ext = (file.name && file.name.includes(".")) ? "" : ".png";
+    const safeFile = ext ? new File([file], `pasted_${Date.now()}${ext}`, { type: file.type || "image/png" }) : file;
     const fd = new FormData();
-    fd.append("file", file);
+    fd.append("file", safeFile);
     const uploaded = await api("/api/assets/upload-image", { method: "POST", body: fd });
     state.attachedImagePath = uploaded.image_path;
     document.getElementById("cmdAttachName").textContent = uploaded.filename;
+    const thumb = document.getElementById("cmdAttachThumb");
+    if (thumb) thumb.src = `/api/files/download?path=${encodeURIComponent(uploaded.image_path)}`;
     document.getElementById("cmdAttachChip").classList.remove("hidden");
+  }
+
+  function setImage3DFile(file) {
+    if (!file) return;
+    const ext = (file.name && file.name.includes(".")) ? "" : ".png";
+    const safeFile = ext ? new File([file], `pasted_${Date.now()}${ext}`, { type: file.type || "image/png" }) : file;
+    state.i23dImageFile = safeFile;
+    if (state.i23dPreviewUrl) URL.revokeObjectURL(state.i23dPreviewUrl);
+    state.i23dPreviewUrl = URL.createObjectURL(safeFile);
+    const prevImg = document.getElementById("i23dPreviewImg");
+    prevImg.src = state.i23dPreviewUrl;
+    prevImg.classList.remove("hidden");
+    document.getElementById("i23dDropPrompt").classList.add("hidden");
+    document.getElementById("btnI23dClear").classList.remove("hidden");
+  }
+
+  function clearImage3DFile() {
+    state.i23dImageFile = null;
+    if (state.i23dPreviewUrl) {
+      URL.revokeObjectURL(state.i23dPreviewUrl);
+      state.i23dPreviewUrl = null;
+    }
+    document.getElementById("i23dFile").value = "";
+    document.getElementById("i23dPreviewImg").classList.add("hidden");
+    document.getElementById("i23dDropPrompt").classList.remove("hidden");
+    document.getElementById("btnI23dClear").classList.add("hidden");
+  }
+
+  async function readClipboardImage(onImageFile) {
+    if (!navigator.clipboard || !navigator.clipboard.read) {
+      showAlert("Browser blocked direct clipboard button — press Ctrl+V to paste image.");
+      return;
+    }
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith("image/"));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          const ext = imgType.split("/")[1] || "png";
+          await onImageFile(new File([blob], `clipboard_${Date.now()}.${ext}`, { type: imgType }));
+          return;
+        }
+      }
+      showAlert("No image found in clipboard. Copy an image first or press Ctrl+V.");
+    } catch (_err) {
+      showAlert("Clipboard permission needed — click the box and press Ctrl+V to paste.");
+    }
+  }
+
+  document.getElementById("btnCmdAttachImg").onclick = () => document.getElementById("cmdImageInput").click();
+  document.getElementById("btnCmdPasteImg").onclick = () => readClipboardImage(attachDashboardImageFile);
+  document.getElementById("cmdImageInput").onchange = async (e) => {
+    await attachDashboardImageFile(e.target.files[0]);
   };
   document.getElementById("btnCmdClearImg").onclick = () => {
     state.attachedImagePath = null;
     document.getElementById("cmdImageInput").value = "";
     document.getElementById("cmdAttachChip").classList.add("hidden");
   };
+
+  document.getElementById("btnI23dBrowse").onclick = () => document.getElementById("i23dFile").click();
+  document.getElementById("btnI23dPaste").onclick = () => readClipboardImage(setImage3DFile);
+  document.getElementById("btnI23dClear").onclick = clearImage3DFile;
+  document.getElementById("i23dFile").onchange = (e) => {
+    if (e.target.files && e.target.files[0]) setImage3DFile(e.target.files[0]);
+  };
+
+  const wireDropZone = (el, onFile) => {
+    if (!el) return;
+    el.addEventListener("dragover", (e) => { e.preventDefault(); el.classList.add("drag-over"); });
+    el.addEventListener("dragleave", () => el.classList.remove("drag-over"));
+    el.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      el.classList.remove("drag-over");
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file && file.type.startsWith("image/")) await onFile(file);
+    });
+  };
+  wireDropZone(document.getElementById("cmdDropWrap"), attachDashboardImageFile);
+  wireDropZone(document.getElementById("i23dDropZone"), setImage3DFile);
+
+  window.addEventListener("paste", async (e) => {
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.type && item.type.startsWith("image/")) {
+        e.preventDefault();
+        const file = item.getAsFile();
+        if (!file) return;
+        const onImageTab = document.getElementById("sec-image3d").classList.contains("active");
+        if (onImageTab) setImage3DFile(file);
+        else await attachDashboardImageFile(file);
+        return;
+      }
+    }
+  });
 
   document.getElementById("btnExecuteCmd").onclick = runDashboardCommand;
   document.getElementById("cmdInput").addEventListener("keydown", (e) => {
@@ -425,11 +520,12 @@ window.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("btnRunImage3D").onclick = async () => {
     const fileInput = document.getElementById("i23dFile");
-    if (!fileInput.files.length) return showAlert("Select an image first.");
+    const chosen = state.i23dImageFile || (fileInput.files && fileInput.files[0]);
+    if (!chosen) return showAlert("Upload, drop, or paste a reference image first.");
     const outBox = document.getElementById("i23dResult");
     outBox.textContent = "Uploading image & queuing Hunyuan3D-2.1...";
     const fd = new FormData();
-    fd.append("file", fileInput.files[0]);
+    fd.append("file", chosen);
     fd.append("steps", document.getElementById("i23dSteps").value);
     fd.append("guidance", document.getElementById("i23dGuidance").value);
     fd.append("octree_resolution", document.getElementById("i23dOctree").value);
