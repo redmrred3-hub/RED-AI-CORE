@@ -1,4 +1,4 @@
-"""Stage 3: Honest Text-to-3D Engine (Staged T2I -> Hunyuan3D-2.1 + Offline Parametric Fallback)."""
+"""Stage 3: Honest Text-to-3D Engine (Staged T2I -> Hunyuan3D-2.1 + Multi-Part Parametric Fallback)."""
 from __future__ import annotations
 
 import logging
@@ -15,14 +15,18 @@ from intelligence.extractor import extract_parameters
 log = logging.getLogger("red_ai.text_to_3d")
 
 
-def _make_box(extents: tuple[float, float, float], translate: tuple[float, float, float]) -> trimesh.Trimesh:
+def _make_box(extents: tuple[float, float, float], translate: tuple[float, float, float], rotate_x: float = 0.0, rotate_y: float = 0.0) -> trimesh.Trimesh:
     box = trimesh.creation.box(extents=extents)
+    if rotate_x:
+        box.apply_transform(trimesh.transformations.rotation_matrix(rotate_x, [1, 0, 0]))
+    if rotate_y:
+        box.apply_transform(trimesh.transformations.rotation_matrix(rotate_y, [0, 1, 0]))
     box.apply_translation(translate)
     return box
 
 
-def _make_cylinder(radius: float, height: float, translate: tuple[float, float, float], rotate_x: float = 0.0, rotate_y: float = 0.0) -> trimesh.Trimesh:
-    cyl = trimesh.creation.cylinder(radius=radius, height=height, sections=24)
+def _make_cylinder(radius: float, height: float, translate: tuple[float, float, float], rotate_x: float = 0.0, rotate_y: float = 0.0, sections: int = 32) -> trimesh.Trimesh:
+    cyl = trimesh.creation.cylinder(radius=radius, height=height, sections=sections)
     if rotate_x:
         cyl.apply_transform(trimesh.transformations.rotation_matrix(rotate_x, [1, 0, 0]))
     if rotate_y:
@@ -41,37 +45,44 @@ def build_procedural_mesh(
     parts: List[trimesh.Trimesh] = []
 
     if archetype == "vehicle" or any(k in lower for k in ("vehicle", "tank", "rover", "apc", "car")):
-        # Futuristic armored vehicle compound mesh (hull + sloped turret + barrel + 4 wheel pods)
-        parts.append(_make_box((2.4, 4.2, 0.9), (0.0, 0.0, 0.75)))
-        parts.append(_make_box((1.7, 2.2, 0.55), (0.0, 0.25, 1.45)))
-        parts.append(_make_box((1.3, 1.4, 0.45), (0.0, -0.3, 1.75)))
-        parts.append(_make_cylinder(0.11, 2.1, (0.0, 1.25, 1.75), rotate_x=np.pi / 2))
-        for sx in (-1.25, 1.25):
-            for sy in (-1.35, 0.0, 1.35):
-                parts.append(_make_cylinder(0.42, 0.45, (sx, sy, 0.42), rotate_y=np.pi / 2))
+        # Multi-part armored chassis + sloped glacis + turret + barrel + wheel hubs + fenders
+        parts.append(_make_box((2.3, 4.4, 0.72), (0.0, 0.0, 0.78)))
+        parts.append(_make_box((2.15, 1.0, 0.48), (0.0, 2.05, 0.68), rotate_x=-0.35))
+        parts.append(_make_box((1.65, 2.1, 0.48), (0.0, -0.15, 1.36)))
+        parts.append(_make_box((1.15, 1.25, 0.36), (0.0, -0.2, 1.66)))
+        parts.append(_make_cylinder(0.11, 2.25, (0.0, 1.25, 1.64), rotate_x=np.pi / 2))
+        parts.append(_make_cylinder(0.16, 0.35, (0.0, 2.38, 1.64), rotate_x=np.pi / 2))
+        for sx in (-1.28, 1.28):
+            parts.append(_make_box((0.28, 4.1, 0.14), (sx * 0.92, 0.0, 1.08)))
+            for sy in (-1.45, 0.0, 1.45):
+                parts.append(_make_cylinder(0.45, 0.42, (sx, sy, 0.45), rotate_y=np.pi / 2))
+                parts.append(_make_cylinder(0.22, 0.48, (sx, sy, 0.45), rotate_y=np.pi / 2))
     elif archetype == "building" or any(k in lower for k in ("building", "house", "bunker", "tower", "warehouse")):
-        # Multi-story architectural blockout with plinth, recessed doorway frame, columns, and parapet roof
-        parts.append(_make_box((6.4, 5.4, 0.35), (0.0, 0.0, 0.175)))
-        parts.append(_make_box((5.8, 4.8, 4.2), (0.0, 0.0, 2.45)))
-        parts.append(_make_box((6.1, 5.1, 0.4), (0.0, 0.0, 4.75)))
-        parts.append(_make_box((1.8, 0.45, 2.5), (0.0, 2.5, 1.6)))
-        for sx in (-2.4, 2.4):
+        parts.append(_make_box((6.6, 5.6, 0.36), (0.0, 0.0, 0.18)))
+        parts.append(_make_box((5.8, 4.8, 4.2), (0.0, 0.0, 2.46)))
+        parts.append(_make_box((6.2, 5.2, 0.35), (0.0, 0.0, 4.72)))
+        parts.append(_make_box((2.0, 0.45, 2.6), (0.0, 2.45, 1.65)))
+        for sx in (-2.5, 2.5):
             for sy in (-2.0, 2.0):
-                parts.append(_make_box((0.45, 0.45, 4.4), (sx, sy, 2.55)))
+                parts.append(_make_box((0.46, 0.46, 4.4), (sx, sy, 2.56)))
+        for wy in (-1.2, 1.2):
+            for wz in (1.7, 3.3):
+                parts.append(_make_box((6.05, 0.9, 0.8), (0.0, wy, wz)))
     elif archetype == "furniture" or any(k in lower for k in ("table", "desk", "bench")):
-        parts.append(_make_box((1.8, 0.95, 0.08), (0.0, 0.0, 0.76)))
-        for sx in (-0.8, 0.8):
-            for sy in (-0.38, 0.38):
-                parts.append(_make_box((0.08, 0.08, 0.72), (sx, sy, 0.36)))
+        parts.append(_make_box((1.8, 0.95, 0.07), (0.0, 0.0, 0.76)))
+        parts.append(_make_box((1.65, 0.80, 0.08), (0.0, 0.0, 0.69)))
+        for sx in (-0.78, 0.78):
+            for sy in (-0.36, 0.36):
+                parts.append(_make_cylinder(0.042, 0.72, (sx, sy, 0.36)))
     elif "sphere" in lower:
-        parts.append(trimesh.creation.icosphere(subdivisions=3, radius=0.8))
+        parts.append(trimesh.creation.icosphere(subdivisions=4, radius=0.85))
     elif "cylinder" in lower:
-        parts.append(_make_cylinder(0.6, 1.6, (0.0, 0.0, 0.8)))
+        parts.append(_make_cylinder(0.6, 1.6, (0.0, 0.0, 0.8), sections=48))
     else:
-        # Detailed beveled tech crate / prop assembly
         parts.append(_make_box((1.4, 1.4, 1.1), (0.0, 0.0, 0.55)))
-        parts.append(_make_box((1.5, 1.5, 0.15), (0.0, 0.0, 1.15)))
-        parts.append(_make_box((1.5, 1.5, 0.15), (0.0, 0.0, 0.075)))
+        parts.append(_make_box((1.52, 1.52, 0.14), (0.0, 0.0, 1.14)))
+        parts.append(_make_box((1.52, 1.52, 0.14), (0.0, 0.0, 0.07)))
+        parts.append(_make_cylinder(0.28, 1.56, (0.0, 0.0, 0.6), rotate_x=np.pi / 2))
 
     combined = trimesh.util.concatenate(parts)
 
@@ -86,7 +97,7 @@ def build_procedural_mesh(
 
 
 class TextTo3DEngine:
-    """Two-stage Text -> Image -> Hunyuan3D-2.1 pipeline with explicit CPU procedural fallback."""
+    """Two-stage Text -> Image -> Hunyuan3D-2.1 pipeline with explicit CPU parametric fallback."""
 
     T2I_MODEL_NAME = "text_to_image"
 
@@ -110,25 +121,27 @@ class TextTo3DEngine:
         import torch
         from diffusers import AutoPipelineForText2Image
 
-        model_id = str(self.core.config.get("generation.text_to_image.model_id", "stabilityai/sdxl-turbo"))
+        model_id = str(self.core.config.get("generation.text_to_image.model_id", "stabilityai/sd-turbo"))
         fallback_id = str(
             self.core.config.get("generation.text_to_image.fallback_model_id", "stable-diffusion-v1-5/stable-diffusion-v1-5")
         )
 
         try:
-            pipe = AutoPipelineForText2Image.from_pretrained(model_id, torch_dtype=torch.float16, variant="fp16")
+            load_kw: Dict[str, Any] = {"torch_dtype": torch.float16, "low_cpu_mem_usage": True}
+            if "sdxl" in model_id.lower():
+                load_kw["variant"] = "fp16"
+            pipe = AutoPipelineForText2Image.from_pretrained(model_id, **load_kw)
             self._t2i_is_turbo = "turbo" in model_id.lower()
         except Exception as exc:
             log.warning("Primary T2I '%s' unavailable (%s); trying fallback '%s'", model_id, exc, fallback_id)
-            pipe = AutoPipelineForText2Image.from_pretrained(fallback_id, torch_dtype=torch.float16)
+            pipe = AutoPipelineForText2Image.from_pretrained(fallback_id, torch_dtype=torch.float16, low_cpu_mem_usage=True)
             self._t2i_is_turbo = "turbo" in fallback_id.lower()
 
         if hasattr(pipe, "enable_attention_slicing"):
             pipe.enable_attention_slicing()
-        if hasattr(pipe, "enable_model_cpu_offload"):
-            pipe.enable_model_cpu_offload()
-        else:
-            pipe = pipe.to("cuda")
+        if hasattr(pipe, "safety_checker"):
+            pipe.safety_checker = None
+        pipe = pipe.to("cuda")
         return pipe
 
     @staticmethod
@@ -144,30 +157,36 @@ class TextTo3DEngine:
 
         pipe = self.core.models.acquire(self.T2I_MODEL_NAME, require_cuda=True)
         styled_prompt = (
-            f"{prompt}, {style or 'realistic'}, single centered 3d asset, studio product lighting, "
-            "isolated on plain solid white background, sharp silhouette, full object in frame"
+            f"3d model render of {prompt}, {style or 'realistic'}, three-quarter front view, "
+            "full object centered with padding, isolated on pure solid white background, "
+            "clean studio lighting, sharp edges, no floor, no text, no watermark"
         )
         if self._t2i_is_turbo:
             steps = int(self.core.config.get("generation.text_to_image.steps", 4))
             guidance = float(self.core.config.get("generation.text_to_image.guidance_scale", 0.0))
+            neg_prompt = None
         else:
-            steps = 20
+            steps = 22
             guidance = 7.0
+            neg_prompt = "cropped, cut off, multiple objects, cluttered background, ground shadow, text, blurry, low quality"
+
         width = int(self.core.config.get("generation.text_to_image.width", 512))
         height = int(self.core.config.get("generation.text_to_image.height", 512))
-        gen = torch.Generator(device="cpu").manual_seed(seed)
+        gen = torch.Generator(device="cuda").manual_seed(seed)
 
         try:
-            image = pipe(
-                prompt=styled_prompt,
-                num_inference_steps=steps,
-                guidance_scale=guidance,
-                width=width,
-                height=height,
-                generator=gen,
-            ).images[0]
+            call_kw: Dict[str, Any] = {
+                "prompt": styled_prompt,
+                "num_inference_steps": steps,
+                "guidance_scale": guidance,
+                "width": width,
+                "height": height,
+                "generator": gen,
+            }
+            if neg_prompt is not None:
+                call_kw["negative_prompt"] = neg_prompt
+            image = pipe(**call_kw).images[0]
         finally:
-            # Always free T2I VRAM immediately so Hunyuan3D-2.1 has full T4 memory!
             self.core.models.unload(self.T2I_MODEL_NAME)
 
         assets_dir = self.core.config.path("assets_dir")
@@ -188,6 +207,7 @@ class TextTo3DEngine:
         seed: Optional[int] = None,
         export_formats: Optional[List[str]] = None,
         allow_procedural_fallback: Optional[bool] = None,
+        project_colors: bool = True,
         task_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not prompt or not prompt.strip():
@@ -201,7 +221,7 @@ class TextTo3DEngine:
             if allow_procedural_fallback is None
             else allow_procedural_fallback
         )
-        formats = export_formats or list(self.core.config.get("geometry.default_export_formats", ["glb", "obj"]))
+        formats = export_formats or ["glb"]
 
         i23d_avail = self.core.image_to_3d.availability()
         t2i_enabled = bool(self.core.config.get("generation.text_to_image.enabled", True))
@@ -227,18 +247,21 @@ class TextTo3DEngine:
                     guidance=guidance,
                     octree_resolution=octree_resolution or parsed["octree_resolution"],
                     seed=seed_val,
+                    remove_background=True,
+                    project_colors=project_colors,
                     export_formats=formats,
                 )
                 i23d_res["pipeline"] = "text_to_image_to_3d"
                 i23d_res["reference_image"] = str(ref_img)
                 i23d_res["neural_generation"] = True
                 i23d_res["prompt"] = prompt
+                i23d_res["duration_sec"] = round(time.perf_counter() - t0, 2)
                 return i23d_res
             except Exception as exc:
                 neural_error = f"{type(exc).__name__}: {exc}"
-                log.warning("Neural Text->Image->3D pipeline could not complete (%s).", neural_error)
+                log.warning("Neural Text->Image->3D pipeline failed (%s).", neural_error)
                 if not allow_fallback:
-                    raise
+                    raise GenerationError(f"Neural Text-to-3D failed: {neural_error}", code="NEURAL_T23D_FAILED") from exc
 
         if not allow_fallback:
             raise GPUConstraintError(
@@ -246,7 +269,6 @@ class TextTo3DEngine:
                 code="NEURAL_T23D_UNAVAILABLE",
             )
 
-        # Honest CPU parametric fallback (explicitly labeled non-neural)
         if task_id:
             self.core.tasks.update_progress(task_id, 50.0, "procedural_mesh_fallback")
 
@@ -301,6 +323,7 @@ class TextTo3DEngine:
             "neural_generation": False,
             "neural_unavailable_reason": neural_error or "CUDA GPU / Hunyuan3D dataset not available in current runtime",
             "prompt": prompt,
+            "reference_image": None,
             "mesh_path": str(final_path),
             "glb_path": str(geom_res["exports"].get("glb", {}).get("path", final_path)),
             "exports": geom_res["exports"],
@@ -308,7 +331,7 @@ class TextTo3DEngine:
             "geometry": geom_res["after_stats"],
             "duration_sec": elapsed,
             "message": (
-                f"Generated parametric fallback blockout {final_path.name} ({geom_res['after_stats']['faces']} faces). "
-                "Neural Text->Image->3D requires Kaggle CUDA GPU + Hunyuan3D-2.1 dataset."
+                f"Generated parametric fallback {final_path.name} ({geom_res['after_stats']['faces']} faces). "
+                + (f"Neural reason: {neural_error}" if neural_error else "Requires Kaggle CUDA GPU + Hunyuan3D-2.1.")
             ),
         }

@@ -1,4 +1,4 @@
-"""Stage 6: Procedural UV-aware PBR Texture Generator and GLB Material Packer."""
+"""Stage 6: Procedural Structured PBR Texture Generator & Front/Back Image Atlas Projection."""
 from __future__ import annotations
 
 import base64
@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 import pygltflib
 import trimesh
 
@@ -18,21 +18,22 @@ class PBRMaterialPreset:
     name: str
     base_rgb: tuple[int, int, int]
     secondary_rgb: tuple[int, int, int]
+    accent_rgb: tuple[int, int, int]
     roughness_base: float
     metallic_base: float
-    pattern: str  # brushed | noise | wood | concrete | carbon | rusted
+    pattern: str
     bump_strength: float
 
 
 MATERIAL_PRESETS: Dict[str, PBRMaterialPreset] = {
-    "military_armor": PBRMaterialPreset("military_armor", (74, 84, 62), (52, 60, 44), 0.58, 0.35, "noise", 1.8),
-    "weathered_concrete": PBRMaterialPreset("weathered_concrete", (134, 132, 126), (92, 90, 84), 0.88, 0.02, "concrete", 2.6),
-    "oak_wood": PBRMaterialPreset("oak_wood", (148, 98, 56), (104, 64, 34), 0.62, 0.0, "wood", 1.5),
-    "brushed_steel": PBRMaterialPreset("brushed_steel", (178, 184, 192), (140, 148, 158), 0.32, 0.92, "brushed", 1.0),
-    "carbon_fiber": PBRMaterialPreset("carbon_fiber", (38, 42, 48), (22, 24, 28), 0.36, 0.25, "carbon", 1.4),
-    "rusted_iron": PBRMaterialPreset("rusted_iron", (138, 68, 42), (76, 54, 48), 0.82, 0.55, "rusted", 2.8),
-    "matte_plastic": PBRMaterialPreset("matte_plastic", (56, 62, 72), (44, 48, 56), 0.68, 0.0, "noise", 0.6),
-    "cyber_neon_metal": PBRMaterialPreset("cyber_neon_metal", (24, 30, 46), (220, 28, 62), 0.28, 0.88, "carbon", 1.3),
+    "military_armor": PBRMaterialPreset("military_armor", (72, 82, 60), (46, 54, 38), (118, 126, 108), 0.52, 0.45, "armor", 2.2),
+    "weathered_concrete": PBRMaterialPreset("weathered_concrete", (138, 136, 130), (88, 86, 80), (62, 60, 56), 0.90, 0.0, "concrete", 3.0),
+    "oak_wood": PBRMaterialPreset("oak_wood", (152, 98, 52), (96, 56, 28), (64, 36, 18), 0.58, 0.0, "wood", 1.9),
+    "brushed_steel": PBRMaterialPreset("brushed_steel", (186, 192, 200), (144, 152, 162), (220, 226, 232), 0.26, 0.95, "brushed", 1.4),
+    "carbon_fiber": PBRMaterialPreset("carbon_fiber", (34, 38, 44), (16, 18, 22), (62, 68, 78), 0.30, 0.28, "carbon", 2.0),
+    "rusted_iron": PBRMaterialPreset("rusted_iron", (142, 64, 36), (72, 54, 48), (162, 168, 174), 0.84, 0.50, "rusted", 3.2),
+    "matte_plastic": PBRMaterialPreset("matte_plastic", (52, 56, 64), (38, 42, 48), (74, 80, 90), 0.64, 0.0, "stipple", 1.0),
+    "cyber_neon_metal": PBRMaterialPreset("cyber_neon_metal", (22, 24, 30), (14, 16, 22), (225, 29, 72), 0.24, 0.90, "cyber_panel", 1.8),
 }
 
 
@@ -46,7 +47,7 @@ def resolve_preset_name(prompt: str = "", explicit_preset: Optional[str] = None)
         ("oak_wood", ("wood", "wooden", "oak", "table", "timber", "plank")),
         ("rusted_iron", ("rust", "rusted", "corroded", "scrap")),
         ("carbon_fiber", ("carbon", "stealth", "drone")),
-        ("cyber_neon_metal", ("neon", "cyberpunk", "red ai", "glow")),
+        ("cyber_neon_metal", ("neon", "cyberpunk", "red ai", "glow", "cyber")),
         ("matte_plastic", ("plastic", "polymer", "matte")),
     ]
     for preset_name, terms in mapping:
@@ -55,23 +56,34 @@ def resolve_preset_name(prompt: str = "", explicit_preset: Optional[str] = None)
     return "brushed_steel"
 
 
-def _fbm_field(size: int, seed: int = 42) -> np.ndarray:
+def _fbm_field(size: int, seed: int = 42, octaves: tuple[int, ...] = (8, 16, 32, 64, 128, 256)) -> np.ndarray:
     rng = np.random.default_rng(seed)
     field = np.zeros((size, size), dtype=np.float32)
     weight = 0.5
-    for grid in (8, 16, 32, 64, 128):
+    for grid in octaves:
+        if grid > size:
+            break
         coarse = rng.random((grid, grid), dtype=np.float32)
         up = np.array(
-            Image.fromarray((coarse * 255).astype(np.uint8)).resize((size, size), Image.Resampling.BILINEAR),
+            Image.fromarray((coarse * 255).astype(np.uint8)).resize((size, size), Image.Resampling.BICUBIC),
             dtype=np.float32,
         ) / 255.0
         field += up * weight
-        weight *= 0.5
+        weight *= 0.55
     field = (field - field.min()) / max(1e-6, float(field.max() - field.min()))
     return field
 
 
-def _height_to_normal_map(height: np.ndarray, strength: float = 1.5) -> np.ndarray:
+def _panel_seams(res: int, tiles: int = 4, seam_px: int = 3) -> np.ndarray:
+    step = max(16, res // tiles)
+    y_idx, x_idx = np.mgrid[0:res, 0:res]
+    gx = np.minimum(x_idx % step, step - (x_idx % step))
+    gy = np.minimum(y_idx % step, step - (y_idx % step))
+    dist = np.minimum(gx, gy).astype(np.float32)
+    return np.clip(1.0 - (dist / max(1.0, float(seam_px))), 0.0, 1.0)
+
+
+def _height_to_normal_map(height: np.ndarray, strength: float = 2.0) -> np.ndarray:
     gx = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) * strength
     gy = (np.roll(height, -1, axis=0) - np.roll(height, 1, axis=0)) * strength
     nx = -gx
@@ -88,41 +100,107 @@ def generate_pbr_texture_maps(
     resolution: int = 512,
     seed: int = 42,
 ) -> Dict[str, Any]:
-    """Generate tileable Albedo, Roughness, Metallic, Normal, and AO PNG maps."""
+    """Generate structured tileable Albedo, Roughness, Metallic, Normal, AO, and ORM maps."""
     preset = MATERIAL_PRESETS.get(preset_name, MATERIAL_PRESETS["brushed_steel"])
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     res = max(128, min(2048, int(resolution)))
 
+    rng = np.random.default_rng(seed)
     noise = _fbm_field(res, seed=seed)
+    fine = rng.random((res, res), dtype=np.float32)
     y_idx, x_idx = np.mgrid[0:res, 0:res]
-
-    if preset.pattern == "wood":
-        rings = np.sin((x_idx / max(1.0, res / 18.0)) + noise * 4.5) * 0.5 + 0.5
-        grain = 0.65 * rings + 0.35 * noise
-    elif preset.pattern == "brushed":
-        row_noise = np.repeat(_fbm_field(res, seed=seed + 1)[:, :1], res, axis=1)
-        grain = 0.7 * row_noise + 0.3 * noise
-    elif preset.pattern == "carbon":
-        weave = (((x_idx // 8) + (y_idx // 8)) % 2).astype(np.float32)
-        grain = 0.6 * weave + 0.4 * noise
-    elif preset.pattern in {"concrete", "rusted"}:
-        pitting = np.clip((noise - 0.55) * 2.4, 0.0, 1.0)
-        grain = 0.55 * noise + 0.45 * pitting
-    else:
-        grain = noise
 
     c1 = np.array(preset.base_rgb, dtype=np.float32)
     c2 = np.array(preset.secondary_rgb, dtype=np.float32)
-    albedo = np.clip(c1[None, None, :] * (1.0 - grain[..., None]) + c2[None, None, :] * grain[..., None], 0, 255).astype(np.uint8)
+    ca = np.array(preset.accent_rgb, dtype=np.float32)
 
-    roughness = np.clip((preset.roughness_base + (grain - 0.5) * 0.25) * 255.0, 10, 250).astype(np.uint8)
-    metallic_val = np.full_like(grain, preset.metallic_base) + ((0.5 - grain) * 0.15 if preset.metallic_base > 0.1 else 0.0)
-    metallic = np.clip(metallic_val * 255.0, 0, 255).astype(np.uint8)
-    ao = np.clip((0.75 + 0.25 * (1.0 - grain)) * 255.0, 80, 255).astype(np.uint8)
-    normal = _height_to_normal_map(grain, strength=preset.bump_strength)
+    metallic_map = np.full((res, res), preset.metallic_base, dtype=np.float32)
+    roughness_map = np.full((res, res), preset.roughness_base, dtype=np.float32)
+    ao_map = np.clip(0.88 - 0.18 * noise, 0.45, 1.0)
+    height_map = noise.copy()
 
-    # glTF 2.0 packs Occlusion=R, Roughness=G, Metallic=B
+    if preset.pattern == "armor":
+        seams = _panel_seams(res, tiles=4, seam_px=max(2, res // 160))
+        edge_wear = np.clip((seams - 0.25) * 1.4, 0.0, 1.0) * (noise > 0.48)
+        camo_macro = (noise > 0.56).astype(np.float32) * 0.65
+        albedo_f = c1 * (1.0 - camo_macro[..., None]) + c2 * camo_macro[..., None]
+        albedo_f = albedo_f * (1.0 - seams[..., None] * 0.55) + ca * (edge_wear[..., None] * 0.45)
+        albedo_f += (fine[..., None] - 0.5) * 10.0
+        height_map = noise * 0.5 + fine * 0.15 - seams * 0.7
+        roughness_map = np.clip(preset.roughness_base + (noise - 0.5) * 0.25 - edge_wear * 0.22 + seams * 0.2, 0.15, 0.95)
+        metallic_map = np.clip(preset.metallic_base + edge_wear * 0.45 - seams * 0.2, 0.0, 1.0)
+        ao_map = np.clip(0.92 - seams * 0.55 - noise * 0.12, 0.25, 1.0)
+
+    elif preset.pattern == "wood":
+        plank_h = max(16, res // 6)
+        plank_seam = ((y_idx % plank_h) < max(2, res // 256)).astype(np.float32)
+        plank_id = (y_idx // plank_h) * 37.0
+        rings = np.sin(((y_idx + plank_id) / max(2.0, res / 42.0)) + noise * 7.5 + np.sin(x_idx / max(8.0, res / 8.0)) * 1.4) * 0.5 + 0.5
+        grain = 0.62 * rings + 0.28 * noise + 0.10 * fine
+        albedo_f = c1 * (1.0 - grain[..., None]) + c2 * grain[..., None]
+        albedo_f = albedo_f * (1.0 - plank_seam[..., None] * 0.65)
+        height_map = grain * 0.75 - plank_seam * 0.65
+        roughness_map = np.clip(preset.roughness_base + (grain - 0.5) * 0.22 + plank_seam * 0.2, 0.25, 0.95)
+        ao_map = np.clip(0.94 - plank_seam * 0.5 - grain * 0.1, 0.3, 1.0)
+
+    elif preset.pattern == "brushed":
+        streak_base = rng.random((res, max(8, res // 16)), dtype=np.float32)
+        streaks = np.array(Image.fromarray((streak_base * 255).astype(np.uint8)).resize((res, res), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+        seams = _panel_seams(res, tiles=3, seam_px=max(2, res // 180))
+        blend = 0.65 * streaks + 0.25 * noise + 0.10 * fine
+        albedo_f = c1 * (1.0 - blend[..., None] * 0.45) + c2 * (blend[..., None] * 0.45)
+        albedo_f = albedo_f * (1.0 - seams[..., None] * 0.55)
+        height_map = blend * 0.55 - seams * 0.75
+        roughness_map = np.clip(preset.roughness_base + (blend - 0.5) * 0.16 + seams * 0.25, 0.12, 0.85)
+        ao_map = np.clip(0.95 - seams * 0.55, 0.3, 1.0)
+
+    elif preset.pattern == "carbon":
+        cell = max(4, res // 64)
+        twill = (((x_idx // cell) + (y_idx // cell)) % 4 < 2).astype(np.float32)
+        fiber = 0.75 * twill + 0.25 * noise
+        albedo_f = c1 * fiber[..., None] + c2 * (1.0 - fiber[..., None])
+        height_map = twill * 0.65 + noise * 0.2
+        roughness_map = np.clip(preset.roughness_base + (1.0 - twill) * 0.18, 0.15, 0.75)
+        metallic_map = np.clip(preset.metallic_base + twill * 0.15, 0.0, 0.8)
+
+    elif preset.pattern == "rusted":
+        rust_mask = np.clip((noise - 0.42) * 2.8, 0.0, 1.0)
+        pitting = np.clip((fine - 0.65) * 2.0, 0.0, 1.0) * rust_mask
+        albedo_f = ca * (1.0 - rust_mask[..., None]) + c1 * (rust_mask[..., None] * 0.75) + c2 * (rust_mask[..., None] * 0.25)
+        albedo_f -= pitting[..., None] * 35.0
+        height_map = (1.0 - rust_mask) * 0.35 + noise * 0.45 - pitting * 0.5
+        metallic_map = np.clip((1.0 - rust_mask) * 0.92, 0.0, 1.0)
+        roughness_map = np.clip(0.28 + rust_mask * 0.64, 0.2, 0.96)
+        ao_map = np.clip(0.92 - rust_mask * 0.28 - pitting * 0.25, 0.3, 1.0)
+
+    elif preset.pattern == "concrete":
+        speckle = (fine > 0.85).astype(np.float32) * 0.35 - (fine < 0.12).astype(np.float32) * 0.35
+        crack = np.clip(1.0 - np.abs(noise - 0.50) * 32.0, 0.0, 1.0)
+        albedo_f = c1 * (1.0 - noise[..., None] * 0.55) + c2 * (noise[..., None] * 0.55) + speckle[..., None] * 28.0
+        albedo_f = albedo_f * (1.0 - crack[..., None] * 0.5)
+        height_map = noise * 0.65 + fine * 0.25 - crack * 0.8
+        roughness_map = np.clip(0.82 + noise * 0.14, 0.65, 0.98)
+        ao_map = np.clip(0.9 - crack * 0.55 - noise * 0.15, 0.25, 1.0)
+
+    elif preset.pattern == "cyber_panel":
+        seams = _panel_seams(res, tiles=4, seam_px=max(2, res // 140))
+        neon_trim = np.clip(seams - 0.45, 0.0, 1.0) * 2.0
+        albedo_f = c1 * (1.0 - noise[..., None] * 0.35) + c2 * (noise[..., None] * 0.35)
+        albedo_f = albedo_f * (1.0 - neon_trim[..., None]) + ca * neon_trim[..., None]
+        height_map = noise * 0.35 - seams * 0.75
+        roughness_map = np.clip(preset.roughness_base + seams * 0.2, 0.15, 0.85)
+        metallic_map = np.clip(preset.metallic_base * (1.0 - neon_trim * 0.7), 0.1, 1.0)
+
+    else:
+        albedo_f = c1 * (1.0 - noise[..., None] * 0.4) + c2 * (noise[..., None] * 0.4) + (fine[..., None] - 0.5) * 14.0
+        height_map = noise * 0.5 + fine * 0.35
+
+    albedo = np.clip(albedo_f, 0, 255).astype(np.uint8)
+    roughness = np.clip(roughness_map * 255.0, 12, 250).astype(np.uint8)
+    metallic = np.clip(metallic_map * 255.0, 0, 255).astype(np.uint8)
+    ao = np.clip(ao_map * 255.0, 50, 255).astype(np.uint8)
+    normal = _height_to_normal_map(height_map, strength=preset.bump_strength)
     orm = np.stack([ao, roughness, metallic], axis=-1)
 
     paths = {
@@ -163,12 +241,10 @@ def pack_pbr_glb(
     output_glb = Path(output_glb)
     output_glb.parent.mkdir(parents=True, exist_ok=True)
 
-    # Export clean geometry to GLB bytes in memory first
     buf = BytesIO()
     mesh.export(buf, file_type="glb")
-    raw_glb = buf.getvalue()
     temp_path = output_glb.with_suffix(".tmp.glb")
-    temp_path.write_bytes(raw_glb)
+    temp_path.write_bytes(buf.getvalue())
     try:
         gltf = pygltflib.GLTF2().load(str(temp_path))
     finally:
@@ -227,10 +303,7 @@ def project_image_to_glb(
     output_glb: Path | str,
     material_name: str = "M_Projected_Preview",
 ) -> Path:
-    """Project a front-view reference image onto a mesh via planar UVs and embed it as baseColorTexture.
-
-    Note: This is an orthographic preview projection (not Hunyuan3D-Paint multiview generation).
-    """
+    """Project a front-view reference image onto front-facing triangles and synthesize a clean tone-matched back coat."""
     img_path = Path(image_path)
     out_glb = Path(output_glb)
     out_glb.parent.mkdir(parents=True, exist_ok=True)
@@ -241,32 +314,50 @@ def project_image_to_glb(
     fg_mask = alpha > 64
     if fg_mask.any():
         ys, xs = np.where(fg_mask)
-        y0, y1 = int(ys.min()), int(ys.max()) + 1
-        x0, x1 = int(xs.min()), int(xs.max()) + 1
-        crop = arr[y0:y1, x0:x1]
+        crop = arr[int(ys.min()):int(ys.max()) + 1, int(xs.min()):int(xs.max()) + 1]
         fg_pixels = crop[crop[..., 3] > 64][:, :3]
         fill_rgb = np.median(fg_pixels, axis=0).astype(np.uint8) if len(fg_pixels) else np.array([128, 128, 128], dtype=np.uint8)
         rgb = crop[..., :3].copy()
         rgb[crop[..., 3] <= 64] = fill_rgb
-        tex_img = Image.fromarray(rgb, mode="RGB")
+        front_img = Image.fromarray(rgb, mode="RGB")
     else:
-        tex_img = img.convert("RGB")
+        front_img = img.convert("RGB")
+        fill_rgb = np.median(np.array(front_img).reshape(-1, 3), axis=0).astype(np.uint8)
 
-    # Resize huge images reasonably for compact GLB payload
-    if max(tex_img.size) > 1024:
-        tex_img.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+    # Build a 1024x512 split atlas: left half = crisp front photo, right half = smooth tone-matched back coat
+    tile = 512
+    front_resized = front_img.resize((tile, tile), Image.Resampling.LANCZOS)
+    back_base = front_resized.filter(ImageFilter.GaussianBlur(radius=38))
+    back_arr = np.array(back_base, dtype=np.float32) * 0.55 + fill_rgb.astype(np.float32) * 0.45
+    back_resized = Image.fromarray(np.clip(back_arr, 0, 255).astype(np.uint8), mode="RGB")
+
+    atlas = Image.new("RGB", (tile * 2, tile))
+    atlas.paste(front_resized, (0, 0))
+    atlas.paste(back_resized, (tile, 0))
 
     tex_path = out_glb.with_suffix(".projected_albedo.png")
-    tex_img.save(str(tex_path))
+    atlas.save(str(tex_path))
 
+    # Map front-facing triangles (nz >= -0.05) to left atlas half [0.01..0.49] and rear triangles to right half [0.51..0.99]
     verts = np.asarray(mesh.vertices, dtype=np.float64)
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+    fn = np.asarray(mesh.face_normals, dtype=np.float64)
+    tri_verts = verts[faces]  # (F, 3, 3)
+
     bmin = verts.min(axis=0)
     bspan = np.maximum(verts.max(axis=0) - bmin, 1e-6)
-    u = np.clip((verts[:, 0] - bmin[0]) / bspan[0], 0.005, 0.995)
-    v = np.clip((verts[:, 1] - bmin[1]) / bspan[1], 0.005, 0.995)
-    uvs = np.stack([u, v], axis=-1).astype(np.float32)
+    u_raw = np.clip((tri_verts[..., 0] - bmin[0]) / bspan[0], 0.02, 0.98)
+    v_raw = np.clip((tri_verts[..., 1] - bmin[1]) / bspan[1], 0.02, 0.98)
 
-    projected = mesh.copy()
+    is_front = fn[:, 2] >= -0.05
+    u_atlas = np.where(is_front[:, None], u_raw * 0.48 + 0.01, 0.51 + (1.0 - u_raw) * 0.48)
+    uvs = np.stack([u_atlas, v_raw], axis=-1).reshape(-1, 2).astype(np.float32)
+
+    projected = trimesh.Trimesh(
+        vertices=tri_verts.reshape(-1, 3),
+        faces=np.arange(len(faces) * 3, dtype=np.int64).reshape(-1, 3),
+        process=False,
+    )
     projected.visual = trimesh.visual.TextureVisuals(uv=uvs)
 
     buf = BytesIO()

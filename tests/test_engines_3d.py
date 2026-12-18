@@ -124,6 +124,23 @@ def test_image_to_3d_color_projection_preview(isolated_core, tmp_path: Path, mon
     assert len(gltf.materials) == 1
     assert gltf.materials[0].pbrMetallicRoughness.baseColorTexture is not None
 
+    import base64
+    import io
+
+    tex_idx = gltf.materials[0].pbrMetallicRoughness.baseColorTexture.index
+    img_info = gltf.images[gltf.textures[tex_idx].source]
+    if img_info.bufferView is not None:
+        bv = gltf.bufferViews[img_info.bufferView]
+        raw = gltf.binary_blob()[bv.byteOffset : bv.byteOffset + bv.byteLength]
+    else:
+        raw = base64.b64decode(img_info.uri.split(",", 1)[1])
+    atlas = Image.open(io.BytesIO(raw))
+    assert atlas.size == (1024, 512)
+
+    loaded = trimesh.load(res["glb_path"], force="mesh")
+    uvs = np.asarray(loaded.visual.uv)
+    assert bool((uvs[:, 0] < 0.5).any()) and bool((uvs[:, 0] > 0.5).any())
+
 
 def test_geometry_repair_uv_and_decimation(isolated_core, tmp_path: Path):
     # Create mesh with a NaN vertex + high poly sphere + floater
@@ -163,3 +180,18 @@ def test_pbr_material_generation_and_gltf_packing(isolated_core, tmp_path: Path)
     assert gltf.materials[0].pbrMetallicRoughness.baseColorTexture is not None
     assert gltf.materials[0].pbrMetallicRoughness.metallicRoughnessTexture is not None
     assert gltf.materials[0].normalTexture is not None
+
+    alb_img = np.asarray(Image.open(res["texture_maps"]["albedo"]))
+    nrm_img = np.asarray(Image.open(res["texture_maps"]["normal"]))
+    assert float(alb_img.std()) > 5.0
+    assert float(nrm_img.std()) > 5.0
+
+    from engines.texture.pbr_generator import generate_pbr_texture_maps
+
+    for extra_preset in ("oak_wood", "carbon_fiber", "cyber_neon_metal"):
+        sub_dir = tmp_path / f"pbr_{extra_preset}"
+        sub_dir.mkdir()
+        extra = generate_pbr_texture_maps(extra_preset, sub_dir, resolution=128)
+        assert Path(extra["maps"]["albedo"]).is_file()
+        assert Path(extra["maps"]["orm"]).is_file()
+        assert Path(extra["maps"]["normal"]).is_file()

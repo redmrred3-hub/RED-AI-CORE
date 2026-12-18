@@ -156,10 +156,11 @@ class MaterialTextureEngine:
                 "size_bytes": final_glb.stat().st_size,
             }
 
-        # Ensure mesh has valid UVs before binding PBR textures
-        inspected = geom.inspect(mesh)
-        if not inspected["has_uvs"]:
-            mesh = geom.generate_uvs(mesh)
+        # Ensure clean UV coordinates (always use fast seamless box projection on dense meshes or clean xatlas on <=35k)
+        inspected = geom.inspect(mesh, fast=True)
+        if not inspected["has_uvs"] or project_image_colors is False:
+            # Regenerate crisp triplanar box UVs when switching from planar/raw mesh to a full 360 PBR material
+            mesh = geom.generate_uvs(mesh, allow_xatlas=(len(mesh.faces) <= 35000))
 
         chosen_preset = resolve_preset_name(prompt=prompt, explicit_preset=preset)
         tex_res = int(resolution or self.core.config.get("materials.default_texture_resolution", 512))
