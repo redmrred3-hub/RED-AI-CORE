@@ -80,7 +80,18 @@ h2 { margin: 0; font-size: 1.08rem; }
 .muted { margin: 0; color: var(--muted); font-size: 0.86rem; }
 label { font-size: 0.8rem; color: var(--muted); }
 input, textarea, select {
-  width: 100%; background: #060a16; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; font-family: inherit;
+  width: 100%; background: #0b101b; color: var(--text); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 9px 11px; font-family: inherit;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+input:focus, textarea:focus, select:focus {
+  outline: none; border-color: rgba(56, 189, 248, 0.55); box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.14);
+}
+input[type="file"] {
+  border: 1.5px dashed rgba(148, 163, 184, 0.26); padding: 14px; cursor: pointer;
+  transition: border-color 0.25s ease, transform 0.2s ease, background 0.25s ease;
+}
+input[type="file"]:hover {
+  border-color: rgba(56, 189, 248, 0.6); transform: translateY(-1px); background: rgba(56, 189, 248, 0.06);
 }
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 0.84rem; color: var(--text); }

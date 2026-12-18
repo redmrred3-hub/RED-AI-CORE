@@ -1,4 +1,4 @@
-"""Stage 7: RED AI Visual Browser Interface (Dark Futuristic HUD across all 10 tabs)."""
+"""Stage 7: RED AI Minimal Pro Studio Interface (Gradio 5/6 + Live Telemetry)."""
 from __future__ import annotations
 
 import argparse
@@ -17,69 +17,211 @@ import gradio as gr
 from core import RedAIError, get_core
 from engines.texture.pbr_generator import MATERIAL_PRESETS
 
+RED_AI_SVG_MARK = """
+<svg width="28" height="28" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <path d="M16 3L28 9.8V22.2L16 29L4 22.2V9.8L16 3Z" stroke="#e11d48" stroke-width="2" fill="rgba(225,29,72,0.12)"/>
+  <path d="M16 3V16M16 16L28 9.8M16 16L4 9.8M16 16V29" stroke="#38bdf8" stroke-opacity="0.72" stroke-width="1.5"/>
+  <circle cx="16" cy="16" r="2.6" fill="#ff2a55"/>
+</svg>
+"""
+
 RED_AI_CSS = """
 :root {
-    --red-neon: #ff1e42;
-    --blue-neon: #00d2ff;
-    --bg-deep: #05070e;
-    --panel-bg: #0b1121;
-    --border-c: #1c2847;
+    --canvas: #07090f;
+    --surface: #0d111c;
+    --surface-2: #121827;
+    --border-hair: rgba(255, 255, 255, 0.08);
+    --border-focus: rgba(56, 189, 248, 0.55);
+    --crimson: #e11d48;
+    --crimson-hover: #f43f5e;
+    --sky: #38bdf8;
+    --txt: #eef2ff;
+    --muted: #8b98b2;
 }
 body, .gradio-container {
-    background: radial-gradient(circle at 12% 8%, rgba(255,30,66,0.14), transparent 36%),
-                radial-gradient(circle at 88% 12%, rgba(0,210,255,0.12), transparent 38%),
-                #05070e !important;
-    color: #e8eefc !important;
-    font-family: "Segoe UI", Inter, system-ui, sans-serif !important;
+    background: radial-gradient(900px circle at 15% -5%, rgba(225, 29, 72, 0.08), transparent 55%),
+                radial-gradient(800px circle at 90% 0%, rgba(56, 189, 248, 0.07), transparent 50%),
+                var(--canvas) !important;
+    color: var(--txt) !important;
+    font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif !important;
 }
-.red-ai-hero {
-    border: 1px solid rgba(255,30,66,0.48);
-    border-radius: 14px;
-    padding: 16px 20px;
-    background: linear-gradient(100deg, rgba(255,30,66,0.18), rgba(11,17,33,0.94) 52%, rgba(0,210,255,0.14));
-    box-shadow: 0 8px 32px rgba(0,0,0,0.45);
-    margin-bottom: 10px;
+footer { display: none !important; }
+.gradio-container .contain { max-width: 1440px !important; }
+
+/* Subtle refined panels & inputs (removing boxy default Gradio look) */
+.block, .form, .panel, [data-testid="block"], .gr-box {
+    background: rgba(13, 17, 28, 0.78) !important;
+    border: 1px solid var(--border-hair) !important;
+    border-radius: 12px !important;
+    box-shadow: none !important;
 }
-.red-ai-hero-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
-.red-ai-title { font-size: 1.45rem; font-weight: 800; letter-spacing: 0.06em; color: #fff; margin: 0; }
-.red-ai-sub { color: #9db0d1; font-size: 0.85rem; margin-top: 4px; }
-.red-ai-badges { display: flex; flex-wrap: wrap; gap: 8px; }
+.form > .block { border: none !important; background: transparent !important; }
+input, textarea, select, .wrap-inner, .secondary-wrap {
+    background: var(--surface-2) !important;
+    border: 1px solid var(--border-hair) !important;
+    border-radius: 10px !important;
+    color: var(--txt) !important;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease !important;
+}
+input:focus, textarea:focus, select:focus {
+    border-color: var(--border-focus) !important;
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.14) !important;
+    outline: none !important;
+}
+label span, .block > label {
+    color: var(--muted) !important;
+    font-size: 0.78rem !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.02em !important;
+}
+
+/* Dialogs & Accordions */
+[role="dialog"], .modal-box, .accordion {
+    background: #0b0f1a !important;
+    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    border-radius: 14px !important;
+    backdrop-filter: blur(14px) !important;
+}
+
+/* Minimal Navigation Tabs */
+.tab-nav {
+    border-bottom: 1px solid var(--border-hair) !important;
+    gap: 4px !important;
+    padding-bottom: 6px !important;
+    margin-bottom: 12px !important;
+}
+.tab-nav button {
+    border: 1px solid transparent !important;
+    border-radius: 8px !important;
+    color: var(--muted) !important;
+    font-size: 0.84rem !important;
+    font-weight: 500 !important;
+    padding: 7px 12px !important;
+    background: transparent !important;
+    transition: color 0.18s ease, background-color 0.18s ease, border-color 0.18s ease !important;
+}
+.tab-nav button:hover {
+    color: var(--txt) !important;
+    background: rgba(255, 255, 255, 0.04) !important;
+}
+.tab-nav button.selected {
+    color: #fff !important;
+    background: rgba(225, 29, 72, 0.14) !important;
+    border-color: rgba(225, 29, 72, 0.45) !important;
+}
+
+/* Buttons */
+button.primary {
+    background: linear-gradient(135deg, var(--crimson), #be123c) !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    border-radius: 10px !important;
+    font-weight: 600 !important;
+    color: #fff !important;
+    transition: transform 0.16s ease, box-shadow 0.2s ease, filter 0.18s ease !important;
+}
+button.primary:hover {
+    transform: translateY(-1px) !important;
+    box-shadow: 0 6px 20px rgba(225, 29, 72, 0.32) !important;
+    filter: brightness(1.06) !important;
+}
+button.secondary {
+    background: var(--surface-2) !important;
+    border: 1px solid var(--border-hair) !important;
+    border-radius: 10px !important;
+    color: var(--txt) !important;
+    transition: border-color 0.18s ease, background-color 0.18s ease !important;
+}
+button.secondary:hover {
+    border-color: rgba(56, 189, 248, 0.4) !important;
+    background: rgba(56, 189, 248, 0.08) !important;
+}
+
+/* Animated Upload Dropzones */
+@keyframes redaiFloat {
+    0%, 100% { transform: translateY(0px); opacity: 0.78; }
+    50% { transform: translateY(-4px); opacity: 1; }
+}
+@keyframes redaiPulseDot {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.82); }
+}
+[data-testid="image"] .upload-container,
+[data-testid="file"] .upload-container,
+.upload-button,
+.file-preview-holder,
+.image-container .svelte-1pijs61,
+[data-testid="image"] > div > div > button,
+[data-testid="file"] > div > button {
+    border: 1.5px dashed rgba(148, 163, 184, 0.24) !important;
+    border-radius: 12px !important;
+    background: radial-gradient(circle at 50% 50%, rgba(56, 189, 248, 0.03), rgba(12, 16, 28, 0.85) 75%) !important;
+    transition: border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1),
+                background 0.25s ease,
+                transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+                box-shadow 0.25s ease !important;
+}
+[data-testid="image"]:hover .upload-container,
+[data-testid="file"]:hover .upload-container,
+[data-testid="image"] > div > div > button:hover,
+[data-testid="file"] > div > button:hover {
+    border-color: rgba(56, 189, 248, 0.58) !important;
+    background: radial-gradient(circle at 50% 50%, rgba(56, 189, 248, 0.09), rgba(225, 29, 72, 0.04) 65%, rgba(12, 16, 28, 0.92)) !important;
+    transform: translateY(-1px) !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35), inset 0 0 24px rgba(56, 189, 248, 0.05) !important;
+}
+[data-testid="image"] svg.feather-upload,
+[data-testid="file"] svg.feather-upload,
+.upload-container svg {
+    animation: redaiFloat 2.8s ease-in-out infinite !important;
+    color: var(--sky) !important;
+}
+
+/* Header & HUD Cards */
+.red-ai-header-bar {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px;
+    padding: 13px 18px; border-radius: 14px;
+    background: rgba(13, 17, 28, 0.88);
+    border: 1px solid var(--border-hair);
+    margin-bottom: 6px;
+}
+.red-ai-brand { display: flex; align-items: center; gap: 12px; }
+.red-ai-wordmark { font-size: 1.05rem; font-weight: 700; letter-spacing: 0.08em; color: #fff; }
+.red-ai-tag { font-size: 0.76rem; color: var(--muted); letter-spacing: 0.02em; }
+.red-ai-badges { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
 .hud-pill {
-    padding: 5px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 600;
-    background: rgba(15,24,46,0.9); border: 1px solid #23335c; color: #cbd9f4;
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px; font-size: 0.74rem; font-weight: 500;
+    background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border-hair); color: #cbd5e1;
 }
-.hud-pill.ok { border-color: rgba(0,210,255,0.6); color: #7ae9ff; }
-.hud-pill.warn { border-color: rgba(255,30,66,0.65); color: #ff8fa3; }
+.hud-pill.ok { border-color: rgba(56, 189, 248, 0.35); color: #bae6fd; background: rgba(56, 189, 248, 0.08); }
+.hud-pill.warn { border-color: rgba(225, 29, 72, 0.4); color: #fecdd3; background: rgba(225, 29, 72, 0.1); }
+.live-dot { width: 7px; height: 7px; border-radius: 50%; background: #38bdf8; display: inline-block; animation: redaiPulseDot 1.8s ease-in-out infinite; }
 .hud-card {
-    background: rgba(11,17,33,0.92); border: 1px solid #1c2847; border-radius: 12px;
+    background: rgba(13, 17, 28, 0.72); border: 1px solid var(--border-hair); border-radius: 12px;
     padding: 14px 16px; margin-bottom: 10px;
 }
-.hud-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 8px 0; }
+.hud-card-title { font-size: 0.85rem; font-weight: 600; color: #fff; letter-spacing: 0.02em; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+.hud-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; }
 .hud-stat {
-    background: #080d1b; border: 1px solid #1b2744; border-radius: 10px; padding: 10px 12px;
+    background: rgba(7, 9, 15, 0.65); border: 1px solid rgba(255, 255, 255, 0.05); border-radius: 10px; padding: 10px 12px;
 }
-.hud-stat .k { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.07em; color: #8497b8; }
-.hud-stat .v { font-size: 1.02rem; font-weight: 700; color: #fff; margin-top: 3px; word-break: break-word; }
-.hud-bar-wrap { background: #070b16; border: 1px solid #1b2744; border-radius: 999px; height: 10px; overflow: hidden; margin-top: 6px; }
-.hud-bar-fill { height: 100%; background: linear-gradient(90deg, #ff1e42, #00d2ff); }
-.hud-step-list { display: flex; flex-direction: column; gap: 8px; }
+.hud-stat .k { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.hud-stat .v { font-size: 0.98rem; font-weight: 600; color: #f8fafc; margin-top: 3px; word-break: break-word; }
+.hud-bar-wrap { background: rgba(255,255,255,0.06); border-radius: 999px; height: 6px; overflow: hidden; margin-top: 8px; }
+.hud-bar-fill { height: 100%; background: linear-gradient(90deg, var(--crimson), var(--sky)); transition: width 0.45s cubic-bezier(0.16, 1, 0.3, 1); }
+.hud-step-list { display: flex; flex-direction: column; gap: 7px; }
 .hud-step {
-    background: #080d1b; border-left: 3px solid #00d2ff; border-radius: 8px; padding: 9px 12px;
-    display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 0.86rem;
+    background: rgba(7, 9, 15, 0.65); border-left: 2px solid var(--sky); border-radius: 8px; padding: 9px 12px;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 0.84rem;
 }
 .hud-log-box {
-    max-height: 460px; overflow-y: auto; background: #060a14; border: 1px solid #1b2744;
-    border-radius: 10px; padding: 10px; font-family: Consolas, monospace; font-size: 0.8rem;
+    max-height: 460px; overflow-y: auto; background: #06080e; border: 1px solid var(--border-hair);
+    border-radius: 10px; padding: 10px; font-family: "JetBrains Mono", Consolas, monospace; font-size: 0.78rem;
 }
-.hud-log-row { padding: 4px 6px; border-bottom: 1px solid rgba(28,40,71,0.45); display: flex; gap: 10px; }
-.lvl-INFO { color: #5ce1ff; font-weight: 700; }
-.lvl-WARNING { color: #ffd166; font-weight: 700; }
-.lvl-ERROR { color: #ff4d6d; font-weight: 700; }
-button.primary {
-    background: linear-gradient(135deg, #ff1e42, #b80024) !important;
-    border: 1px solid #ff4d6d !important;
-    box-shadow: 0 0 16px rgba(255,30,66,0.28) !important;
-}
+.hud-log-row { padding: 5px 6px; border-bottom: 1px solid rgba(255,255,255,0.04); display: flex; gap: 10px; }
+.lvl-INFO { color: #38bdf8; font-weight: 600; }
+.lvl-WARNING { color: #fbbf24; font-weight: 600; }
+.lvl-ERROR { color: #fb7185; font-weight: 600; }
 """
 
 
@@ -98,30 +240,32 @@ def _render_hero_html(core) -> str:
     bl = core.blender_controller.status()
     ds = core.image_to_3d.availability()
     gpu_label = gpu.get("primary_gpu") or "CPU Mode"
-    vram_label = f"{gpu.get('free_vram_gb', 0)}/{gpu.get('total_vram_gb', 0)} GB VRAM" if gpu.get("total_vram_gb") else "No GPU VRAM"
-    ds_pill = "<span class='hud-pill ok'>Dataset Ready</span>" if ds["shape_checkpoint"] else "<span class='hud-pill warn'>Dataset Not Attached</span>"
-    cuda_pill = "<span class='hud-pill ok'>CUDA Active</span>" if gpu.get("cuda_available") else "<span class='hud-pill warn'>CPU Only</span>"
+    vram_label = f"{gpu.get('free_vram_gb', 0)}/{gpu.get('total_vram_gb', 0)} GB" if gpu.get("total_vram_gb") else "CPU"
+    ds_pill = "<span class='hud-pill ok'>Dataset Ready</span>" if ds["shape_checkpoint"] else "<span class='hud-pill warn'>Dataset Missing</span>"
+    cuda_pill = "<span class='hud-pill ok'><span class='live-dot'></span>CUDA Active</span>" if gpu.get("cuda_available") else "<span class='hud-pill warn'>CPU Only</span>"
     bl_pill = "<span class='hud-pill ok'>Blender 5.1 Live</span>" if bl["bridge_connected"] else "<span class='hud-pill'>Blender Offline</span>"
     return (
-        "<div class='red-ai-hero'>"
-        "<div class='red-ai-hero-top'>"
+        "<div class='red-ai-header-bar'>"
+        "<div class='red-ai-brand'>"
+        f"{RED_AI_SVG_MARK}"
         "<div>"
-        "<div class='red-ai-title'>🔴 RED AI CORE STUDIO</div>"
-        "<div class='red-ai-sub'>Hunyuan3D-2.1 • Text-to-Image-to-3D • Geometry & PBR Materials • Blender 5.1 • Unreal Engine 5.8</div>"
+        "<div class='red-ai-wordmark'>RED AI <span style='color:#8b98b2;font-weight:500'>STUDIO</span></div>"
+        "<div class='red-ai-tag'>Hunyuan3D-2.1 • Geometry &amp; PBR • Blender 5.1 • Unreal 5.8</div>"
+        "</div>"
         "</div>"
         "<div class='red-ai-badges'>"
-        f"<span class='hud-pill ok'>Env: {_esc(core.config.environment.upper())}</span>"
+        f"<span class='hud-pill ok'>{_esc(core.config.environment.upper())}</span>"
         f"<span class='hud-pill'>{_esc(gpu_label)} ({_esc(vram_label)})</span>"
-        f"<span class='hud-pill'>RAM Free: {_esc(mem['ram_available_gb'])}/{_esc(mem['ram_total_gb'])} GB</span>"
+        f"<span class='hud-pill'>RAM {_esc(mem['ram_available_gb'])}/{_esc(mem['ram_total_gb'])} GB</span>"
         f"{cuda_pill}{ds_pill}{bl_pill}"
-        "</div></div></div>"
+        "</div></div>"
     )
 
 
 def _render_result_card(title: str, tiles: List[tuple[str, Any]], note: str = "") -> str:
     grid = "".join(_stat_tile(k, v) for k, v in tiles)
-    note_html = f"<p style='margin:8px 0 0;color:#9db0d1;font-size:0.86rem'>{_esc(note)}</p>" if note else ""
-    return f"<div class='hud-card'><strong style='color:#fff;font-size:0.98rem'>{_esc(title)}</strong><div class='hud-grid'>{grid}</div>{note_html}</div>"
+    note_html = f"<p style='margin:8px 0 0;color:#8b98b2;font-size:0.83rem'>{_esc(note)}</p>" if note else ""
+    return f"<div class='hud-card'><div class='hud-card-title'><span>{_esc(title)}</span></div><div class='hud-grid'>{grid}</div>{note_html}</div>"
 
 
 def _render_gpu_dashboard(core) -> str:
@@ -136,12 +280,24 @@ def _render_gpu_dashboard(core) -> str:
     ram_pct = float(mem.get("ram_percent", 0.0))
     disk_pct = float(disk.get("kaggle_budget_used_pct", 0.0)) if core.config.environment == "kaggle" else float(disk.get("fs_used_pct", 0.0))
 
+    smi = (gpu.get("nvidia_smi_devices") or [{}])[0]
+    gpu_util = smi.get("utilization_pct")
+    gpu_temp = smi.get("temperature_c")
+    util_text = f"{gpu_util}%" if gpu_util is not None else ("Active" if gpu.get("cuda_available") else "Idle")
+    temp_text = f"{gpu_temp}°C" if gpu_temp is not None else "--"
+
     bars = (
-        f"<div class='hud-card'><strong>Live Hardware Telemetry</strong><div class='hud-grid'>"
-        f"<div class='hud-stat'><div class='k'>GPU ({_esc(gpu.get('primary_gpu') or 'None')})</div>"
-        f"<div class='v'>{used_vram:.2f} / {total_vram:.2f} GB Used</div>"
+        "<div class='hud-card'>"
+        "<div class='hud-card-title'><span>Live Hardware Telemetry</span>"
+        "<span class='hud-pill ok'><span class='live-dot'></span>Auto-updating</span></div>"
+        "<div class='hud-grid'>"
+        f"<div class='hud-stat'><div class='k'>GPU VRAM ({_esc(gpu.get('primary_gpu') or 'None')})</div>"
+        f"<div class='v'>{used_vram:.2f} / {total_vram:.2f} GB ({vram_pct}%)</div>"
         f"<div class='hud-bar-wrap'><div class='hud-bar-fill' style='width:{vram_pct}%'></div></div></div>"
-        f"<div class='hud-stat'><div class='k'>System RAM</div>"
+        f"<div class='hud-stat'><div class='k'>GPU Load &amp; Temp</div>"
+        f"<div class='v'>{_esc(util_text)} • {_esc(temp_text)}</div>"
+        f"<div class='hud-bar-wrap'><div class='hud-bar-fill' style='width:{float(gpu_util or 0.0)}%'></div></div></div>"
+        f"<div class='hud-stat'><div class='k'>System RAM (Process {mem['process_rss_mb']} MB)</div>"
         f"<div class='v'>{mem['ram_used_gb']} / {mem['ram_total_gb']} GB ({ram_pct}%)</div>"
         f"<div class='hud-bar-wrap'><div class='hud-bar-fill' style='width:{ram_pct}%'></div></div></div>"
         f"<div class='hud-stat'><div class='k'>Workspace Storage</div>"
@@ -159,16 +315,17 @@ def _render_gpu_dashboard(core) -> str:
     model_tiles = "".join(
         _stat_tile(m_name, "LOADED IN VRAM" if m_info.get("loaded") else f"Lazy ({m_info.get('min_vram_gb', 0)} GB min)")
         for m_name, m_info in loaded_models.items()
-    ) or _stat_tile("Models", "No models registered yet")
+    ) or _stat_tile("Models", "No models loaded yet")
 
     return (
         bars
-        + f"<div class='hud-card'><strong>Dataset & Model Slots</strong><div class='hud-grid'>"
-        + _stat_tile("Checkpoint", "Found" if diag["shape_checkpoint_exists"] else "Missing")
-        + _stat_tile("Config YAML", "Found" if diag["shape_config_exists"] else "Missing")
+        + "<div class='hud-card'><div class='hud-card-title'><span>Dataset &amp; Active Model Slots</span></div><div class='hud-grid'>"
+        + _stat_tile("Checkpoint", "Ready" if diag["shape_checkpoint_exists"] else "Missing")
+        + _stat_tile("Config YAML", "Ready" if diag["shape_config_exists"] else "Missing")
         + _stat_tile("Hunyuan Source", "Ready" if diag["repo_exists"] else "Missing")
         + model_tiles
-        + f"</div></div><div class='hud-card'><strong>Runtime Packages</strong><div class='red-ai-badges' style='margin-top:8px'>{dep_badges}</div></div>"
+        + "</div></div><div class='hud-card'><div class='hud-card-title'><span>Runtime Packages</span></div>"
+        + f"<div class='red-ai-badges'>{dep_badges}</div></div>"
     )
 
 
@@ -182,10 +339,10 @@ def _render_logs_html(core, level: str = "ALL") -> str:
         lv = _esc(e.get("level", "INFO"))
         rows.append(
             f"<div class='hud-log-row'>"
-            f"<span style='color:#6b7d9e;min-width:140px'>{_esc(e.get('timestamp', '')[:19].replace('T', ' '))}</span>"
-            f"<span class='lvl-{lv}' style='min-width:65px'>{lv}</span>"
-            f"<span style='color:#9db0d1;min-width:115px'>{_esc(e.get('logger', ''))}</span>"
-            f"<span style='color:#e8eefc'>{_esc(e.get('message', ''))}</span>"
+            f"<span style='color:#64748b;min-width:138px'>{_esc(e.get('timestamp', '')[:19].replace('T', ' '))}</span>"
+            f"<span class='lvl-{lv}' style='min-width:62px'>{lv}</span>"
+            f"<span style='color:#94a3b8;min-width:115px'>{_esc(e.get('logger', ''))}</span>"
+            f"<span style='color:#e2e8f0'>{_esc(e.get('message', ''))}</span>"
             f"</div>"
         )
     return f"<div class='hud-log-box'>{''.join(rows)}</div>"
@@ -220,6 +377,7 @@ def build_gradio_interface():
         if height is not None and "height" in inspect.signature(gr.File.__init__).parameters:
             kw["height"] = height
         return gr.File(**kw)
+
     def _resolve_file(file_obj):
         if isinstance(file_obj, (list, tuple)):
             file_obj = file_obj[0] if file_obj else None
@@ -236,10 +394,10 @@ def build_gradio_interface():
             card = _render_result_card(
                 "Command Executed",
                 [
-                    ("Detected Task", plan["task_type"]),
-                    ("Selected Model", plan["selected_model"]),
+                    ("Task", plan["task_type"]),
+                    ("Model", plan["selected_model"]),
                     ("Confidence", f"{int(plan['confidence'] * 100)}%"),
-                    ("Output File", Path(mesh).name if mesh else "No mesh output"),
+                    ("Output", Path(mesh).name if mesh else "None"),
                 ],
                 note=gen.get("message") or res.get("note") or "",
             )
@@ -259,12 +417,12 @@ def build_gradio_interface():
             )
             geo = res.get("geometry") or {}
             card = _render_result_card(
-                "Text-to-3D Result",
+                "Text-to-3D Complete",
                 [
                     ("Pipeline", res.get("pipeline", "text_to_3d")),
-                    ("Neural Model", "Yes" if res.get("neural_generation") else "CPU Fallback"),
-                    ("Vertices / Faces", f"{geo.get('vertices', '-')} / {geo.get('faces', '-')}"),
-                    ("Duration", f"{res.get('duration_sec', '-')}s"),
+                    ("Mode", "Neural" if res.get("neural_generation") else "CPU Fallback"),
+                    ("Verts / Faces", f"{geo.get('vertices', '-')} / {geo.get('faces', '-')}"),
+                    ("Time", f"{res.get('duration_sec', '-')}s"),
                 ],
                 note=res.get("message", ""),
             )
@@ -291,9 +449,9 @@ def build_gradio_interface():
                 "Image-to-3D Complete",
                 [
                     ("Engine", res.get("engine")),
-                    ("Color Mode", res.get("color_mode")),
-                    ("Vertices / Faces", f"{geo.get('vertices', '-')} / {geo.get('faces', '-')}"),
-                    ("Duration", f"{res.get('duration_sec', '-')}s"),
+                    ("Color", res.get("color_mode")),
+                    ("Verts / Faces", f"{geo.get('vertices', '-')} / {geo.get('faces', '-')}"),
+                    ("Time", f"{res.get('duration_sec', '-')}s"),
                 ],
                 note=res.get("message", ""),
             )
@@ -310,12 +468,12 @@ def build_gradio_interface():
             a = res["after_stats"]
             b = res["before_stats"]
             card = _render_result_card(
-                "Geometry Validated & Processed",
+                "Geometry Processed",
                 [
-                    ("Faces (Before → After)", f"{b['faces']} → {a['faces']}"),
-                    ("UV Coordinates", "Present" if a["has_uvs"] else "Missing"),
-                    ("Valid Geometry", "Yes" if a["valid_geometry"] else "Issues Found"),
-                    ("Extents (m)", str(a["extents_m"])),
+                    ("Faces", f"{b['faces']} -> {a['faces']}"),
+                    ("UVMap", "Ready" if a["has_uvs"] else "Missing"),
+                    ("Valid", "Yes" if a["valid_geometry"] else "Issues"),
+                    ("Size (m)", str(a["extents_m"])),
                 ],
             )
             return res["mesh_path"], res["mesh_path"], card, json.dumps(res, indent=2)
@@ -329,14 +487,14 @@ def build_gradio_interface():
         try:
             res = core.unreal_exporter.prepare_asset(mesh_path=target, asset_name=name or None, scale_to_centimeters=bool(cm_scale))
             card = _render_result_card(
-                "Unreal Engine 5.8 Export Ready",
+                "Unreal Engine 5.8 Bundle Ready",
                 [
-                    ("Asset Name", res["asset_name"]),
-                    ("UE Import Scale", f"{res['scale_recommendation']['ue_import_uniform_scale']}x"),
-                    ("GLB Ready", Path(res["exports"]["glb"]).name),
-                    ("FBX Status", "Exported" if res["exports"]["fbx"]["exported"] else "Use GLB or connect Blender"),
+                    ("Asset", res["asset_name"]),
+                    ("UE Scale", f"{res['scale_recommendation']['ue_import_uniform_scale']}x"),
+                    ("GLB", Path(res["exports"]["glb"]).name),
+                    ("FBX", "Ready" if res["exports"]["fbx"]["exported"] else "Use GLB or Blender"),
                 ],
-                note=f"Saved under {res['export_root']}",
+                note=f"Saved in {res['export_root']}",
             )
             return res["exports"]["glb"], card, json.dumps(res, indent=2)
         except Exception as exc:
@@ -360,9 +518,9 @@ def build_gradio_interface():
                 "Material Applied",
                 [
                     ("Engine", res.get("engine")),
-                    ("Preset / Mode", res.get("preset")),
-                    ("Hunyuan3D-Paint", "Used" if res.get("paint_used") else "Unavailable on T4 shape dataset"),
-                    ("GLB Size", f"{round(res.get('size_bytes', 0) / 1024.0, 1)} KB"),
+                    ("Preset", res.get("preset")),
+                    ("Hunyuan-Paint", "Used" if res.get("paint_used") else "Unavailable on T4"),
+                    ("Size", f"{round(res.get('size_bytes', 0) / 1024.0, 1)} KB"),
                 ],
             )
             return res["glb_path"], res["glb_path"], card, json.dumps(res, indent=2)
@@ -384,7 +542,7 @@ def build_gradio_interface():
         card = _render_result_card(
             item["name"],
             [
-                ("Asset ID", item["asset_id"]),
+                ("ID", item["asset_id"]),
                 ("Source", item["source_type"]),
                 ("Created", item["created_at"][:19].replace("T", " ")),
                 ("Prompt", item.get("prompt") or "-"),
@@ -402,7 +560,7 @@ def build_gradio_interface():
             plan = core.blender_intelligence.translate(prompt=prompt, confirm_destructive=bool(confirm_dest))
             steps_html = "".join(
                 f"<div class='hud-step'><span><strong>{_esc(op['action'])}</strong> — {_esc(op.get('params', {}))}</span>"
-                f"<span class='hud-pill {'warn' if op.get('destructive') else 'ok'}'>{'DESTRUCTIVE' if op.get('destructive') else 'ALLOWLISTED'}</span></div>"
+                f"<span class='hud-pill {'warn' if op.get('destructive') else 'ok'}'>{'DESTRUCTIVE' if op.get('destructive') else 'SAFE'}</span></div>"
                 for op in plan["operations"]
             )
             bundle_file = None
@@ -410,7 +568,7 @@ def build_gradio_interface():
                 exec_res = core.blender_controller.execute_batch(plan["operations"], confirm_destructive=bool(confirm_dest))
                 summary = _render_result_card(
                     "Blender Execution",
-                    [("Live Execution", str(exec_res.get("executed_live"))), ("Operations", exec_res.get("operation_count", 0))],
+                    [("Live", str(exec_res.get("executed_live"))), ("Actions", exec_res.get("operation_count", 0))],
                     note=exec_res.get("reason", "Executed on live Blender 5.1 bridge."),
                 )
                 raw = json.dumps({"plan": plan, "execution": exec_res}, indent=2)
@@ -420,9 +578,9 @@ def build_gradio_interface():
                 bundle = core.blender_intelligence.save_instruction_bundle(plan)
                 bundle_file = str(bundle)
                 summary = _render_result_card(
-                    "Blender Instruction Plan Ready",
-                    [("Target Blender", plan["target_blender_version"]), ("Operations", len(plan["operations"])), ("Bundle", bundle.name)],
-                    note="Download the instruction bundle or enable 'Execute on Live Blender 5.1 Bridge' on your Windows PC.",
+                    "Blender Plan Ready",
+                    [("Target", f"Blender {plan['target_blender_version']}"), ("Actions", len(plan["operations"])), ("Bundle", bundle.name)],
+                    note="Download the instruction bundle or enable live bridge on your Windows PC.",
                 )
                 raw = json.dumps({"plan": plan, "bundle_path": bundle_file}, indent=2)
             return summary + f"<div class='hud-step-list'>{steps_html}</div>", bundle_file, raw
@@ -442,7 +600,7 @@ def build_gradio_interface():
         saved_path = core.config.save_user_config()
         card = _render_result_card(
             "Settings Saved",
-            [("Config File", saved_path.name), ("Default Steps", steps), ("Octree", octree), ("FlashVDM", "On" if flashvdm else "Off")],
+            [("File", saved_path.name), ("Steps", steps), ("Octree", octree), ("FlashVDM", "On" if flashvdm else "Off")],
             note=f"Saved to {saved_path}",
         )
         return card, json.dumps(core.config.to_dict(), indent=2), _render_hero_html(core)
@@ -450,14 +608,14 @@ def build_gradio_interface():
     def _create_backup():
         res = core.storage.create_backup_archive(include_outputs=True)
         card = _render_result_card(
-            "Verified Session Backup Created",
+            "Session Backup Created",
             [
                 ("Archive", Path(res["backup_path"]).name),
-                ("Files Included", res["file_count"]),
+                ("Files", res["file_count"]),
                 ("Size", f"{round(res['size_bytes'] / (1024 * 1024), 2)} MB"),
-                ("SHA256 Verified", "Yes" if res["verified"] else "No"),
+                ("Verified", "Yes" if res["verified"] else "No"),
             ],
-            note="Download this backup ZIP before ending a temporary Kaggle session.",
+            note="Download this backup ZIP before closing Kaggle.",
         )
         return res["backup_path"], card
 
@@ -466,8 +624,11 @@ def build_gradio_interface():
         core.models.clear_cuda_cache()
         return _render_gpu_dashboard(core), f"Unloaded {count} model(s) and cleared CUDA cache.", _render_hero_html(core)
 
+    def _live_tick():
+        return _render_hero_html(core), _render_gpu_dashboard(core)
+
     blocks_params = inspect.signature(gr.Blocks.__init__).parameters
-    blocks_kwargs = {"title": "RED AI CORE Studio"}
+    blocks_kwargs: Dict[str, Any] = {"title": "RED AI Studio"}
     if "theme" in blocks_params:
         blocks_kwargs["theme"] = gr.themes.Base()
     if "css" in blocks_params:
@@ -477,79 +638,84 @@ def build_gradio_interface():
 
     with gr.Blocks(**blocks_kwargs) as demo:
         hero_banner = gr.HTML(_render_hero_html(core))
+        telemetry_timer = gr.Timer(value=4.0) if hasattr(gr, "Timer") else None
 
         with gr.Tabs():
             with gr.Tab("1. Dashboard"):
                 with gr.Row():
                     cmd_in = gr.Textbox(
-                        label="Command Center",
-                        placeholder="e.g. Create a futuristic military vehicle / Make this object more detailed / Make a realistic wooden table",
-                        scale=4,
+                        label="Command",
+                        placeholder="Describe a 3D asset, refinement, material pass, or Blender action...",
+                        scale=5,
                     )
                     cmd_btn = gr.Button("Run Command", variant="primary", scale=1)
                 with gr.Row():
                     with gr.Column(scale=2):
-                        dash_3d = gr.Model3D(label="3D Viewport", height=460)
+                        dash_3d = gr.Model3D(label="3D Viewport", height=480)
                     with gr.Column(scale=1):
-                        dash_card = gr.HTML(_render_result_card("Ready", [("Status", "Waiting for command")], "Describe a 3D task or upload an image in Tab 3."))
-                        dash_dl = _file_box("Download Output", interactive=False)
+                        dash_card = gr.HTML(_render_result_card("Ready", [("Status", "Waiting")], "Enter a prompt above or start in Text-to-3D / Image-to-3D."))
+                        dash_dl = _file_box("Download Output", height=95, interactive=False)
                         with gr.Accordion("Technical Details", open=False):
                             dash_out = gr.Code(label="Raw Response", language="json")
-                cmd_btn.click(_run_command, inputs=[cmd_in], outputs=[dash_3d, dash_dl, dash_card, dash_out, hero_banner])
+                cmd_btn.click(_run_command, inputs=[cmd_in], outputs=[dash_3d, dash_dl, dash_card, dash_out, hero_banner], concurrency_limit=1, concurrency_id="gpu")
 
             with gr.Tab("2. Text-to-3D"):
                 with gr.Row():
                     with gr.Column(scale=1):
-                        t_prompt = gr.Textbox(label="Object Prompt", placeholder="Generate a realistic abandoned building")
+                        t_prompt = gr.Textbox(label="Prompt", placeholder="Futuristic armored rover")
                         t_style = gr.Textbox(label="Style", value="realistic")
-                        t_steps = gr.Slider(10, 50, value=int(core.config.get("generation.default_steps", 25)), step=5, label="Steps")
-                        t_octree = gr.Radio([192, 256, 320, 384], value=int(core.config.get("generation.default_octree_resolution", 256)), label="Octree Resolution")
-                        t_seed = gr.Number(value=1234, label="Seed")
-                        t_fallback = gr.Checkbox(value=True, label="Allow CPU parametric fallback when GPU/T2I unavailable")
-                        t_btn = gr.Button("Generate 3D Model", variant="primary")
+                        with gr.Row():
+                            t_steps = gr.Slider(10, 50, value=int(core.config.get("generation.default_steps", 25)), step=5, label="Steps")
+                            t_seed = gr.Number(value=1234, label="Seed")
+                        t_octree = gr.Radio([192, 256, 320, 384], value=int(core.config.get("generation.default_octree_resolution", 256)), label="Resolution")
+                        t_fallback = gr.Checkbox(value=True, label="Allow CPU parametric fallback if GPU unavailable")
+                        t_btn = gr.Button("Generate 3D", variant="primary")
                         t_card = gr.HTML()
-                        t_dl = _file_box("Download Model", interactive=False)
+                        t_dl = _file_box("Download Model", height=95, interactive=False)
                     with gr.Column(scale=2):
-                        t_model = gr.Model3D(label="3D Preview", height=520)
+                        t_model = gr.Model3D(label="3D Preview", height=540)
                 with gr.Accordion("Generation Details", open=False):
                     t_status = gr.Code(label="Raw Result", language="json")
-                t_btn.click(_run_text3d, [t_prompt, t_style, t_steps, t_octree, t_seed, t_fallback], [t_model, t_dl, t_card, t_status, hero_banner])
+                t_btn.click(_run_text3d, [t_prompt, t_style, t_steps, t_octree, t_seed, t_fallback], [t_model, t_dl, t_card, t_status, hero_banner], concurrency_limit=1, concurrency_id="gpu")
 
             with gr.Tab("3. Image-to-3D"):
                 with gr.Row():
                     with gr.Column(scale=1):
-                        i_img = gr.Image(label="Input Image", type="filepath", height=260)
+                        i_img = gr.Image(label="Reference Image", type="filepath", height=240)
                         with gr.Row():
                             i_steps = gr.Slider(10, 50, value=int(core.config.get("generation.default_steps", 25)), step=5, label="Steps")
                             i_cfg = gr.Slider(1.0, 8.0, value=5.0, step=0.5, label="Guidance")
-                        i_oct = gr.Radio([192, 256, 320, 384], value=int(core.config.get("generation.default_octree_resolution", 256)), label="Octree Resolution")
-                        i_seed = gr.Number(value=1234, label="Seed")
+                        with gr.Row():
+                            i_oct = gr.Radio([192, 256, 320, 384], value=int(core.config.get("generation.default_octree_resolution", 256)), label="Resolution")
+                            i_seed = gr.Number(value=1234, label="Seed")
                         i_rembg = gr.Checkbox(value=True, label="Remove Background (RGB)")
-                        i_proj_color = gr.Checkbox(value=True, label="Project Input Image Colors (Fast Preview)")
-                        i_btn = gr.Button("Generate 3D Model", variant="primary")
+                        i_proj_color = gr.Checkbox(value=True, label="Project Image Colors (Preview)")
+                        i_btn = gr.Button("Generate 3D", variant="primary")
                         i_card = gr.HTML()
-                        i_dl = _file_box("Download GLB", interactive=False)
+                        i_dl = _file_box("Download GLB", height=95, interactive=False)
                     with gr.Column(scale=2):
-                        i_model = gr.Model3D(label="Generated 3D Model", height=540)
+                        i_model = gr.Model3D(label="Generated 3D Model", height=560)
                 with gr.Accordion("Generation Details", open=False):
                     i_status = gr.Code(label="Raw Result", language="json")
-                i_btn.click(_run_image3d, [i_img, i_steps, i_cfg, i_oct, i_seed, i_rembg, i_proj_color], [i_model, i_dl, i_card, i_status, hero_banner])
+                i_btn.click(_run_image3d, [i_img, i_steps, i_cfg, i_oct, i_seed, i_rembg, i_proj_color], [i_model, i_dl, i_card, i_status, hero_banner], concurrency_limit=1, concurrency_id="gpu")
 
-            with gr.Tab("4. 3D Preview & UE 5.8 Export"):
+            with gr.Tab("4. Geometry & UE 5.8"):
                 with gr.Row():
                     with gr.Column(scale=1):
-                        p_file = _file_box("Mesh File (optional — uses active mesh if empty)", height=110)
-                        p_opt = gr.Checkbox(value=False, label="Optimize / Decimate Mesh")
-                        p_faces = gr.Number(value=25000, label="Target Max Faces")
+                        p_file = _file_box("Mesh File (uses active mesh if empty)", height=120)
+                        with gr.Row():
+                            p_opt = gr.Checkbox(value=False, label="Decimate / Optimize")
+                            p_faces = gr.Number(value=25000, label="Target Max Faces")
                         p_btn = gr.Button("Repair Geometry & Unwrap UVs", variant="primary")
-                        ue_name = gr.Textbox(label="UE 5.8 Static Mesh Name (optional)", placeholder="SM_Asset")
-                        ue_cm = gr.Checkbox(value=False, label="Scale 100x to Centimeters")
-                        ue_btn = gr.Button("Prepare Unreal Engine 5.8 Export")
+                        with gr.Row():
+                            ue_name = gr.Textbox(label="UE 5.8 Name (optional)", placeholder="SM_Asset")
+                            ue_cm = gr.Checkbox(value=False, label="Scale 100x (cm)")
+                        ue_btn = gr.Button("Export Unreal Engine 5.8 Bundle")
                         p_card = gr.HTML()
-                        p_dl = _file_box("Download Processed / UE Asset", interactive=False)
+                        p_dl = _file_box("Download Asset", height=95, interactive=False)
                     with gr.Column(scale=2):
-                        p_model = gr.Model3D(label="Mesh Preview", height=520)
-                with gr.Accordion("Geometry / Unreal Report Details", open=False):
+                        p_model = gr.Model3D(label="Mesh Preview", height=540)
+                with gr.Accordion("Technical Report", open=False):
                     p_report = gr.Code(label="Raw Report", language="json")
                 p_btn.click(_process_mesh, [p_file, p_opt, p_faces], [p_model, p_dl, p_card, p_report])
                 ue_btn.click(_unreal_prep, [p_file, ue_name, ue_cm], [p_dl, p_card, p_report])
@@ -557,60 +723,62 @@ def build_gradio_interface():
             with gr.Tab("5. Materials"):
                 with gr.Row():
                     with gr.Column(scale=1):
-                        m_file = _file_box("Mesh File (optional — uses active mesh)", height=100)
-                        m_img = gr.Image(label="Reference Image (optional)", type="filepath", height=160)
+                        with gr.Row():
+                            m_file = _file_box("Mesh (optional)", height=140)
+                            m_img = gr.Image(label="Image (optional)", type="filepath", height=140)
                         m_proj = gr.Checkbox(value=False, label="Project Reference Image Colors instead of PBR Preset")
-                        m_preset = gr.Dropdown(choices=list(MATERIAL_PRESETS.keys()), value="brushed_steel", label="PBR Material Preset")
+                        with gr.Row():
+                            m_preset = gr.Dropdown(choices=list(MATERIAL_PRESETS.keys()), value="brushed_steel", label="PBR Preset")
+                            m_res = gr.Radio([512, 1024], value=512, label="Resolution")
                         m_prompt = gr.Textbox(label="Material Description", placeholder="weathered olive military armor")
-                        m_res = gr.Radio([512, 1024], value=512, label="Texture Resolution")
-                        m_btn = gr.Button("Apply Material & Pack GLB", variant="primary")
+                        m_btn = gr.Button("Apply Material & Export GLB", variant="primary")
                         m_card = gr.HTML()
-                        m_dl = _file_box("Download Textured GLB", interactive=False)
+                        m_dl = _file_box("Download Textured GLB", height=95, interactive=False)
                     with gr.Column(scale=2):
-                        m_model = gr.Model3D(label="Textured Preview", height=520)
+                        m_model = gr.Model3D(label="Material Preview", height=540)
                 with gr.Accordion("Material Technical Details", open=False):
                     m_out = gr.Code(label="Raw Material Report", language="json")
-                m_btn.click(_apply_material, [m_file, m_preset, m_prompt, m_res, m_img, m_proj], [m_model, m_dl, m_card, m_out])
+                m_btn.click(_apply_material, [m_file, m_preset, m_prompt, m_res, m_img, m_proj], [m_model, m_dl, m_card, m_out], concurrency_limit=1, concurrency_id="gpu")
 
-            with gr.Tab("6. Model Library"):
+            with gr.Tab("6. Library"):
                 with gr.Row():
-                    lib_q = gr.Textbox(label="Search Library", placeholder="Search by name, prompt, or tag...", scale=3)
-                    lib_btn = gr.Button("Refresh / Search", variant="primary", scale=1)
+                    lib_q = gr.Textbox(label="Search Assets", placeholder="Search by name, prompt, or tag...", scale=4)
+                    lib_btn = gr.Button("Refresh", variant="primary", scale=1)
                 lib_table = gr.Dataframe(
                     headers=["Asset ID", "Name", "Type", "Prompt", "Faces", "Size", "Created"],
                     value=init_rows,
                     interactive=False,
-                    label="Saved Assets",
+                    label="Asset Catalog",
                 )
                 with gr.Row():
                     lib_pick = gr.Dropdown(choices=init_choices, value=init_choices[0][1] if init_choices else None, label="Select Asset", scale=3)
-                    lib_load_btn = gr.Button("Preview Selected", variant="primary", scale=1)
-                    lib_del_btn = gr.Button("Delete Selected", scale=1)
+                    lib_load_btn = gr.Button("Preview", variant="primary", scale=1)
+                    lib_del_btn = gr.Button("Delete", scale=1)
                 with gr.Row():
-                    lib_3d = gr.Model3D(label="Selected Model Preview", height=420)
+                    lib_3d = gr.Model3D(label="Preview", height=420)
                     with gr.Column():
                         lib_card = gr.HTML()
-                        lib_dl = _file_box("Download Asset", interactive=False)
+                        lib_dl = _file_box("Download Asset", height=95, interactive=False)
                 lib_btn.click(_refresh_library, [lib_q], [lib_table, lib_pick])
                 lib_load_btn.click(_preview_library_asset, [lib_pick], [lib_3d, lib_dl, lib_card])
                 lib_del_btn.click(_delete_library_asset, [lib_pick, lib_q], [lib_table, lib_pick])
 
-            with gr.Tab("7. Blender Control"):
+            with gr.Tab("7. Blender 5.1"):
                 with gr.Row():
                     with gr.Column(scale=1):
-                        b_prompt = gr.Textbox(label="Blender 5.1 Instruction", placeholder="Make a realistic wooden table / Add a camera / Unwrap the UVs")
+                        b_prompt = gr.Textbox(label="Blender Instruction", placeholder="Make a realistic wooden table / Add a camera / Unwrap the UVs")
                         with gr.Row():
-                            b_q1 = gr.Button("Create Cube")
+                            b_q1 = gr.Button("Cube")
                             b_q2 = gr.Button("Wooden Table")
                             b_q3 = gr.Button("Studio Lighting")
-                            b_q4 = gr.Button("Unreal FBX Prep")
+                            b_q4 = gr.Button("Unreal FBX")
                         b_live = gr.Checkbox(value=False, label="Execute on Live Blender 5.1 Bridge")
                         b_conf = gr.Checkbox(value=False, label="Confirm Destructive Operations")
-                        b_btn = gr.Button("Plan / Execute Blender Action", variant="primary")
-                        b_dl = _file_box("Download Blender Instruction Bundle", interactive=False)
+                        b_btn = gr.Button("Plan / Execute Action", variant="primary")
+                        b_dl = _file_box("Instruction Bundle", height=95, interactive=False)
                     with gr.Column(scale=1):
-                        b_cards = gr.HTML(_render_result_card("Blender 5.1 Automation", [("Mode", "Allowlisted bpy Actions")], "Enter an instruction or use a quick preset."))
-                with gr.Accordion("Raw Action Payload", open=False):
+                        b_cards = gr.HTML(_render_result_card("Blender 5.1 Bridge", [("Mode", "Allowlisted bpy Actions")], "Enter an instruction or choose a preset."))
+                with gr.Accordion("Action Payload", open=False):
                     b_out = gr.Code(label="Raw JSON", language="json")
                 b_q1.click(lambda: "Create a cube.", outputs=[b_prompt])
                 b_q2.click(lambda: "Make a realistic wooden table.", outputs=[b_prompt])
@@ -621,23 +789,23 @@ def build_gradio_interface():
             with gr.Tab("8. Settings"):
                 with gr.Row():
                     with gr.Column(scale=1):
-                        s_steps = gr.Slider(10, 50, value=int(core.config.get("generation.default_steps", 25)), step=5, label="Default Diffusion Steps")
-                        s_guidance = gr.Slider(1.0, 10.0, value=float(core.config.get("generation.default_guidance", 5.0)), step=0.5, label="Default Guidance Scale")
+                        s_steps = gr.Slider(10, 50, value=int(core.config.get("generation.default_steps", 25)), step=5, label="Default Steps")
+                        s_guidance = gr.Slider(1.0, 10.0, value=float(core.config.get("generation.default_guidance", 5.0)), step=0.5, label="Default Guidance")
                         s_octree = gr.Radio([192, 256, 320, 384], value=int(core.config.get("generation.default_octree_resolution", 256)), label="Default Octree Resolution")
                         s_flash = gr.Checkbox(value=bool(core.config.get("generation.enable_flashvdm", True)), label="Enable FlashVDM Fast Decoding")
                         s_rembg = gr.Checkbox(value=bool(core.config.get("generation.enable_background_removal", True)), label="Enable Auto Background Removal")
                     with gr.Column(scale=1):
-                        s_faces = gr.Number(value=int(core.config.get("geometry.target_max_faces", 100000)), label="Target Max Faces for Optimization")
+                        s_faces = gr.Number(value=int(core.config.get("geometry.target_max_faces", 100000)), label="Target Max Faces")
                         s_pbr_res = gr.Radio([512, 1024, 2048], value=int(core.config.get("materials.default_texture_resolution", 1024)), label="Default PBR Texture Resolution")
                         s_ue_scale = gr.Number(value=float(core.config.get("unreal.unit_scale_cm", 100.0)), label="Unreal Engine Unit Scale (cm)")
-                        s_blender_exe = gr.Textbox(value=str(core.config.get("blender.executable_path", "") or ""), label="Blender 5.1 Executable Path (local PC)")
+                        s_blender_exe = gr.Textbox(value=str(core.config.get("blender.executable_path", "") or ""), label="Blender 5.1 Path (local PC)")
                 with gr.Row():
                     s_save_btn = gr.Button("Save Settings", variant="primary")
                     s_bkp_btn = gr.Button("Create Session Backup ZIP")
                 s_card = gr.HTML()
-                s_bkp_file = _file_box("Download Session Backup ZIP", interactive=False)
-                with gr.Accordion("Advanced Raw Config", open=False):
-                    s_out = gr.Code(label="Active Configuration", language="json", value=json.dumps(core.config.to_dict(), indent=2))
+                s_bkp_file = _file_box("Download Backup ZIP", height=95, interactive=False)
+                with gr.Accordion("Advanced Config JSON", open=False):
+                    s_out = gr.Code(label="Active Config", language="json", value=json.dumps(core.config.to_dict(), indent=2))
                 s_save_btn.click(
                     _save_settings,
                     [s_steps, s_guidance, s_octree, s_flash, s_rembg, s_faces, s_pbr_res, s_ue_scale, s_blender_exe],
@@ -647,25 +815,29 @@ def build_gradio_interface():
 
             with gr.Tab("9. GPU Monitor"):
                 with gr.Row():
-                    g_btn = gr.Button("Refresh Telemetry", variant="primary")
+                    g_btn = gr.Button("Refresh Now", variant="primary")
                     g_unload_btn = gr.Button("Unload GPU Models & Free VRAM")
-                g_status_msg = gr.Textbox(label="Memory Action Status", interactive=False)
+                g_status_msg = gr.Textbox(label="Memory Status", interactive=False)
                 g_html = gr.HTML(_render_gpu_dashboard(core))
-                with gr.Accordion("Raw Diagnostics JSON", open=False):
+                with gr.Accordion("Raw Diagnostics", open=False):
                     g_raw = gr.Code(label="Diagnostics", language="json", value=json.dumps(core.diagnostics(), indent=2))
                 g_btn.click(
                     lambda: (_render_gpu_dashboard(core), json.dumps(core.diagnostics(), indent=2), _render_hero_html(core)),
                     outputs=[g_html, g_raw, hero_banner],
+                    queue=False,
                 )
-                g_unload_btn.click(_unload_gpu_models, outputs=[g_html, g_status_msg, hero_banner])
+                g_unload_btn.click(_unload_gpu_models, outputs=[g_html, g_status_msg, hero_banner], queue=False)
 
             with gr.Tab("10. Logs"):
                 with gr.Row():
-                    l_lvl = gr.Radio(["ALL", "INFO", "WARNING", "ERROR"], value="ALL", label="Filter Level", scale=3)
-                    l_btn = gr.Button("Refresh Logs", variant="primary", scale=1)
+                    l_lvl = gr.Radio(["ALL", "INFO", "WARNING", "ERROR"], value="ALL", label="Level", scale=4)
+                    l_btn = gr.Button("Refresh", variant="primary", scale=1)
                 l_html = gr.HTML(_render_logs_html(core, "ALL"))
-                l_btn.click(lambda lvl: _render_logs_html(core, lvl), inputs=[l_lvl], outputs=[l_html])
-                l_lvl.change(lambda lvl: _render_logs_html(core, lvl), inputs=[l_lvl], outputs=[l_html])
+                l_btn.click(lambda lvl: _render_logs_html(core, lvl), inputs=[l_lvl], outputs=[l_html], queue=False)
+                l_lvl.change(lambda lvl: _render_logs_html(core, lvl), inputs=[l_lvl], outputs=[l_html], queue=False)
+
+        if telemetry_timer is not None:
+            telemetry_timer.tick(_live_tick, outputs=[hero_banner, g_html], queue=False, show_progress="hidden")
 
     return demo
 
@@ -681,7 +853,7 @@ def main():
     demo = build_gradio_interface()
     share = bool(args.share or core.config.environment == "kaggle")
     launch_params = inspect.signature(demo.launch).parameters
-    launch_kwargs = {
+    launch_kwargs: Dict[str, Any] = {
         "server_name": args.host,
         "server_port": args.port,
         "share": share,
@@ -694,9 +866,9 @@ def main():
 
     if hasattr(demo, "queue"):
         q_params = inspect.signature(demo.queue).parameters
-        q_kwargs = {"max_size": 16}
+        q_kwargs: Dict[str, Any] = {"max_size": 16}
         if "default_concurrency_limit" in q_params:
-            q_kwargs["default_concurrency_limit"] = 1
+            q_kwargs["default_concurrency_limit"] = 4
         demo.queue(**q_kwargs)
 
     demo.launch(**launch_kwargs)

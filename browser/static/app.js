@@ -319,4 +319,5 @@ window.addEventListener("DOMContentLoaded", () => {
   refreshHealth();
   refreshLibrary();
   refreshPresetsAndLogs();
+  setInterval(() => refreshHealth().catch(() => {}), 4000);
 });
