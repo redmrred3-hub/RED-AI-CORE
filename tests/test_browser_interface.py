@@ -99,6 +99,43 @@ def test_fastapi_studio_endpoints(isolated_core):
     assert len(lib.json()["assets"]) >= 1
     first_id = lib.json()["assets"][0]["asset_id"]
 
+    # Cross-machine PC transfer: upload GLB mesh & import Kaggle blender_ops_bundle.json
+    import trimesh as _trimesh
+
+    exports_dir = isolated_core.config.path("exports_dir")
+    transfer_glb = isolated_core.config.path("workspace") / "_tmp_kaggle_transfer.glb"
+    _trimesh.creation.box().export(str(transfer_glb))
+    with transfer_glb.open("rb") as fh:
+        up_mesh = client.post(
+            "/api/assets/upload-mesh",
+            files={"file": ("kaggle_wolf.glb", fh.read(), "model/gltf-binary")},
+        )
+    assert up_mesh.status_code == 200
+    up_mesh_data = up_mesh.json()
+    assert up_mesh_data["filename"] == "kaggle_wolf.glb"
+    assert up_mesh_data["geometry"]["valid_geometry"] is True
+    assert up_mesh_data["asset_id"]
+
+    kaggle_bundle = {
+        "schema_version": "red_ai.blender_ops.v1",
+        "operations": [
+            {"action": "import_asset", "params": {"filepath": "/kaggle/working/RED_AI_CORE/exports/kaggle_wolf.glb"}},
+            {"action": "unwrap_uvs", "params": {"method": "smart_project"}},
+            {"action": "export_asset", "params": {"filepath": "/kaggle/working/RED_AI_CORE/exports/Blender/SM_KaggleWolf.fbx", "format": "fbx"}},
+        ],
+    }
+    imp_bundle = client.post(
+        "/api/blender/import-bundle",
+        json={"bundle": kaggle_bundle, "local_mesh_path": up_mesh_data["mesh_path"], "execute": False},
+    )
+    assert imp_bundle.status_code == 200
+    imp_data = imp_bundle.json()
+    assert imp_data["executed_live"] is False
+    remapped_ops = imp_data["plan"]["operations"]
+    assert remapped_ops[0]["params"]["filepath"] == up_mesh_data["mesh_path"]
+    assert "SM_KaggleWolf.fbx" in remapped_ops[2]["params"]["filepath"]
+    assert str(exports_dir) in remapped_ops[2]["params"]["filepath"]
+
     dl = client.get("/api/files/download", params={"path": glb_path})
     assert dl.status_code == 200
     assert len(dl.content) > 100

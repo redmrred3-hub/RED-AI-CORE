@@ -131,3 +131,39 @@ def test_unreal_engine_5_8_export_preparation(isolated_core, tmp_path: Path):
     assert Path(report["exports"]["obj"]).is_file()
     assert Path(report["report_path"]).is_file()
     assert report["scale_recommendation"]["ue_import_uniform_scale"] == 100.0
+
+
+def test_cross_machine_kaggle_bundle_remapping(isolated_core):
+    from core.exceptions import BlenderConnectionError
+
+    ctrl = isolated_core.blender_controller
+    exports_dir = isolated_core.config.path("exports_dir")
+    assets_dir = isolated_core.config.path("assets_dir")
+    local_hero = exports_dir / "hero.glb"
+    trimesh.creation.box().export(str(local_hero))
+
+    kaggle_ops = [
+        {"action": "import_asset", "params": {"filepath": "/kaggle/working/RED_AI_CORE/exports/hero.glb"}},
+        {"action": "unwrap_uvs", "params": {"method": "smart_project"}},
+        {"action": "export_asset", "params": {"filepath": "/kaggle/working/RED_AI_CORE/exports/Blender/SM_Hero.fbx", "format": "fbx"}},
+    ]
+    remapped = ctrl.remap_cross_machine_operations(kaggle_ops)
+    assert Path(remapped[0]["params"]["filepath"]).resolve() == local_hero.resolve()
+    assert Path(remapped[2]["params"]["filepath"]).resolve() == (exports_dir / "Blender" / "SM_Hero.fbx").resolve()
+    assert remapped[1] == {"action": "unwrap_uvs", "params": {"method": "smart_project"}}
+
+    alt_mesh = assets_dir / "uploads" / "pc_transfer.glb"
+    alt_mesh.parent.mkdir(parents=True, exist_ok=True)
+    trimesh.creation.box().export(str(alt_mesh))
+    remapped_override = ctrl.remap_cross_machine_operations(
+        [{"action": "import_asset", "params": {"filepath": "/kaggle/input/other/unseen_model.glb"}}],
+        local_mesh_path=alt_mesh,
+    )
+    assert Path(remapped_override[0]["params"]["filepath"]).resolve() == alt_mesh.resolve()
+
+    with pytest.raises(BlenderConnectionError) as exc_info:
+        ctrl.remap_cross_machine_operations(
+            [{"action": "import_asset", "params": {"filepath": "/kaggle/working/nonexistent_mesh.glb"}}]
+        )
+    assert exc_info.value.code == "LOCAL_MESH_MISSING"
+

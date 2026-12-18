@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import secrets
 import socket
@@ -77,6 +78,17 @@ class BlenderRequest(BaseModel):
     execute: bool = False
     confirm_destructive: bool = False
     operations: Optional[List[Dict[str, Any]]] = None
+
+
+class BlenderLaunchRequest(BaseModel):
+    headless: bool = False
+
+
+class BlenderBundleRequest(BaseModel):
+    bundle: Dict[str, Any]
+    local_mesh_path: Optional[str] = None
+    execute: bool = False
+    confirm_destructive: bool = False
 
 
 class UnrealExportRequest(BaseModel):
@@ -181,6 +193,37 @@ def create_app(core_instance=None, mount_gradio: bool = False) -> FastAPI:
         dest.write_bytes(await file.read())
         core.understanding.context.active_image_path = str(dest)
         return {"image_path": str(dest), "filename": dest.name}
+
+    @app.post("/api/assets/upload-mesh")
+    async def api_upload_mesh(file: UploadFile = File(...), register_in_library: bool = Form(True)):
+        uploads_dir = core.config.path("assets_dir") / "uploads"
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+        safe_name = core.files.sanitize_filename(Path(file.filename or "model.glb").stem, fallback="model")
+        ext = Path(file.filename or "model.glb").suffix.lower() or ".glb"
+        if ext not in {".glb", ".gltf", ".obj", ".fbx", ".stl", ".ply"}:
+            raise HTTPException(status_code=400, detail="Upload a .glb, .gltf, .obj, .fbx, .stl, or .ply mesh.")
+        dest = uploads_dir / f"{safe_name}{ext}"
+        dest.write_bytes(await file.read())
+        core.understanding.context.active_mesh_path = str(dest)
+
+        geometry = None
+        if ext != ".fbx":
+            try:
+                geometry = core.geometry.inspect(dest, fast=True)
+            except Exception as exc:
+                core.log.warning("Geometry inspect skipped for %s: %s", dest.name, exc)
+
+        asset_id = None
+        if register_in_library:
+            rec = core.library.register_asset(
+                name=safe_name,
+                source_type="kaggle_pc_transfer",
+                mesh_path=dest,
+                prompt=f"Imported mesh {dest.name}",
+                metadata={"geometry": geometry, "imported_from": file.filename},
+            )
+            asset_id = rec["asset_id"]
+        return {"mesh_path": str(dest), "filename": dest.name, "geometry": geometry, "asset_id": asset_id}
 
     @app.post("/api/generate/text")
     def api_generate_text(req: TextTo3DRequest):
@@ -337,7 +380,7 @@ def create_app(core_instance=None, mount_gradio: bool = False) -> FastAPI:
     def api_blender_execute(req: BlenderRequest):
         try:
             if req.operations is not None:
-                ops = req.operations
+                ops = core.blender_controller.remap_cross_machine_operations(req.operations, local_mesh_path=req.asset_path)
                 plan = {"operations": ops}
             else:
                 plan = core.blender_intelligence.translate(
@@ -349,8 +392,49 @@ def create_app(core_instance=None, mount_gradio: bool = False) -> FastAPI:
             if not req.execute:
                 bundle = core.blender_intelligence.save_instruction_bundle(plan)
                 return {"plan": plan, "bundle_path": str(bundle), "executed_live": False}
-            exec_res = core.blender_controller.execute_batch(ops, confirm_destructive=req.confirm_destructive)
+            exec_res = core.blender_controller.execute_batch(
+                ops,
+                confirm_destructive=req.confirm_destructive,
+                local_mesh_path=req.asset_path,
+            )
             return {"plan": plan, "execution": exec_res}
+        except RedAIError as exc:
+            raise HTTPException(status_code=400, detail={"error": str(exc), "code": exc.code})
+
+    @app.post("/api/blender/import-bundle")
+    def api_blender_import_bundle(req: BlenderBundleRequest):
+        try:
+            raw_ops = req.bundle.get("operations") if isinstance(req.bundle, dict) else None
+            if not isinstance(raw_ops, list):
+                raise HTTPException(status_code=400, detail="Bundle JSON must contain an 'operations' list.")
+            remapped = core.blender_controller.remap_cross_machine_operations(
+                raw_ops,
+                local_mesh_path=req.local_mesh_path,
+            )
+            plan = {"operations": remapped, "remapped_from_transfer": True}
+            if not req.execute:
+                bundle_path = core.blender_intelligence.save_instruction_bundle(plan, filename="local_blender_bundle.json")
+                return {"plan": plan, "bundle_path": str(bundle_path), "executed_live": False}
+            exec_res = core.blender_controller.execute_batch(
+                remapped,
+                confirm_destructive=req.confirm_destructive,
+                local_mesh_path=req.local_mesh_path,
+            )
+            return {"plan": plan, "execution": exec_res}
+        except RedAIError as exc:
+            raise HTTPException(status_code=400, detail={"error": str(exc), "code": exc.code})
+
+    @app.post("/api/blender/launch")
+    def api_blender_launch(req: BlenderLaunchRequest):
+        try:
+            return core.blender_controller.launch_blender(headless=req.headless)
+        except RedAIError as exc:
+            raise HTTPException(status_code=400, detail={"error": str(exc), "code": exc.code})
+
+    @app.post("/api/blender/scene")
+    def api_blender_scene():
+        try:
+            return core.blender_controller.inspect_scene()
         except RedAIError as exc:
             raise HTTPException(status_code=400, detail={"error": str(exc), "code": exc.code})
 

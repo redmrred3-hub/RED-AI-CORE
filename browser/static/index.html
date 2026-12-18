@@ -326,6 +326,8 @@
           <div class="panel-head">
             <h2>3D Inspection, Repair &amp; Unreal Engine 5.8 Export</h2>
             <div class="row-actions">
+              <input type="file" id="previewUploadFile" accept=".glb,.gltf,.obj,.fbx,.stl,.ply" class="hidden" />
+              <button class="btn-secondary" id="btnPreviewUploadMesh">Import GLB / Mesh</button>
               <button class="btn-secondary" id="btnGeoRepair">Repair &amp; Unwrap UVs</button>
               <button class="btn-secondary" id="btnGeoOptimize">Optimize (15k Faces)</button>
               <button class="btn-primary" id="btnUnrealExport">Prepare Unreal Engine 5.8</button>
@@ -393,21 +395,56 @@
       <section class="panel" id="sec-blender">
         <div class="split-grid">
           <div class="card">
-            <h2>Blender 5.1 Intelligence &amp; Controller</h2>
-            <p class="muted">Allowlisted bpy automation (primitives, wooden table, barrels/pillars/archways, PBR nodes, UVs, lighting, FBX export).</p>
+            <div class="card-head">
+              <h2>Blender 5.1 Intelligence &amp; Bridge</h2>
+              <span class="status-pill"><span class="status-dot red" id="blLiveDot"></span><span id="blLiveText">127.0.0.1:9876 Offline</span></span>
+            </div>
+            <p class="muted">Generate a model on Kaggle (.glb), transfer to PC, then run cleanup, UVs, PBR materials, or Unreal FBX export in Blender 5.1.</p>
+            <div class="row-actions" id="blPresetChips">
+              <button type="button" class="chip-btn" data-bl-prompt="Open Blender and import this model">Import Active GLB</button>
+              <button type="button" class="chip-btn" data-bl-prompt="Unwrap UVs and shade smooth">Unwrap UVs + Smooth</button>
+              <button type="button" class="chip-btn" data-bl-prompt="Add a camera and studio lighting">Camera + Lighting</button>
+              <button type="button" class="chip-btn" data-bl-prompt="Make a realistic wooden table">Wooden Table</button>
+              <button type="button" class="chip-btn" data-bl-prompt="Prepare this asset for Unreal Engine">Unreal .FBX Export</button>
+            </div>
             <label>Blender Instruction</label>
-            <textarea id="blenderPrompt" rows="3" placeholder="Make a realistic wooden table / Create a wooden barrel and scale by 2x / Add a camera and lighting"></textarea>
+            <textarea id="blenderPrompt" rows="3" placeholder="Open Blender and import this model / Unwrap UVs / Apply oak wood material / Prepare for Unreal Engine"></textarea>
             <div class="row-actions">
               <button class="btn-secondary" id="btnBlenderPlan">Translate Plan</button>
               <button class="btn-primary" id="btnBlenderExec">Execute / Export Bundle</button>
+              <a class="btn-outline hidden" id="btnBlDownloadBundle" target="_blank">Download Bundle JSON</a>
             </div>
-            <label class="checkbox-row"><input type="checkbox" id="blenderLiveExec" /> Execute on live Blender 5.1 bridge</label>
+            <label class="checkbox-row"><input type="checkbox" id="blenderLiveExec" checked /> Execute on live Blender 5.1 bridge (auto-exports bundle when offline)</label>
             <label class="checkbox-row"><input type="checkbox" id="blenderConfirmDestructive" /> Confirm destructive scene actions (delete/clear)</label>
             <pre class="code-box" id="blenderOutput"></pre>
           </div>
+
           <div class="card">
-            <h2>Blender 5.1 Bridge Diagnostics</h2>
-            <pre class="code-box" id="blenderStatusBox" style="max-height:460px;"></pre>
+            <div class="card-head">
+              <h2>Kaggle → PC Transfer &amp; Live Bridge</h2>
+              <button class="btn-outline" id="btnBlenderInspect" style="padding:5px 10px;font-size:0.74rem;">Inspect Scene</button>
+            </div>
+            <div class="stat-tile" style="gap:8px;">
+              <strong>1. Transfer Downloaded Model &amp; Bundle to PC</strong>
+              <span class="muted">Import your Kaggle-generated .glb (and optional blender_ops_bundle.json) directly into the local workspace:</span>
+              <div class="row-actions">
+                <input type="file" id="blUploadMeshFile" accept=".glb,.gltf,.obj,.fbx,.stl,.ply" class="hidden" />
+                <button type="button" class="btn-secondary" id="btnBlUploadMesh">Upload Kaggle .GLB</button>
+                <input type="file" id="blBundleFile" accept=".json" class="hidden" />
+                <button type="button" class="btn-secondary" id="btnBlImportBundle">Run Bundle JSON</button>
+              </div>
+              <span class="muted" id="blTransferMeshInfo">Active Mesh: none loaded yet</span>
+            </div>
+            <div class="stat-tile" style="gap:8px;">
+              <strong>2. Connect &amp; Run in Local Blender 5.1</strong>
+              <div class="row-actions">
+                <button type="button" class="btn-primary" id="btnBlenderLaunch">Launch Blender 5.1</button>
+                <button type="button" class="btn-secondary" id="btnBlenderSendActive">Send Active Model to Blender</button>
+              </div>
+              <span class="muted">Or run manually: <code>blender.exe --python blender\communication\bridge_server.py</code></span>
+            </div>
+            <label>Live Bridge &amp; Scene Status</label>
+            <pre class="code-box" id="blenderStatusBox" style="max-height:260px;"></pre>
           </div>
         </div>
       </section>

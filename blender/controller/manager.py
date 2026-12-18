@@ -60,16 +60,42 @@ class BlenderController:
             candidates.append(Path(which_exe))
 
         if platform.system() == "Windows":
+            # Check Windows .blend file association / registered blender.exe before folder scans
+            try:
+                import winreg
+
+                for root_hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                    for subkey in (
+                        r"Software\Classes\Applications\blender.exe\shell\open\command",
+                        r"Software\Classes\blendfile\shell\open\command",
+                    ):
+                        try:
+                            with winreg.OpenKey(root_hive, subkey) as k:
+                                cmd_val, _ = winreg.QueryValueEx(k, None)
+                                if cmd_val and "blender.exe" in cmd_val.lower():
+                                    exe_str = cmd_val.strip().split('"')[1] if cmd_val.strip().startswith('"') else cmd_val.strip().split()[0]
+                                    candidates.append(Path(exe_str))
+                        except OSError:
+                            continue
+            except Exception:
+                pass
+
             for root in (
                 Path(r"C:\Program Files\Blender Foundation"),
                 Path(r"D:\Program Files\Blender Foundation"),
+                Path(r"C:\Program Files (x86)\Steam\steamapps\common\Blender"),
+                Path(r"D:\SteamLibrary\steamapps\common\Blender"),
                 Path.home() / "AppData" / "Local" / "Programs" / "Blender Foundation",
             ):
                 if root.is_dir():
+                    direct = root / "blender.exe"
+                    if direct.is_file():
+                        candidates.append(direct)
                     for sub in sorted(root.iterdir(), reverse=True):
-                        exe = sub / "blender.exe"
-                        if exe.is_file():
-                            candidates.append(exe)
+                        if sub.is_dir():
+                            exe = sub / "blender.exe"
+                            if exe.is_file():
+                                candidates.append(exe)
         else:
             for p in (Path("/usr/bin/blender"), Path("/usr/local/bin/blender"), Path("/snap/bin/blender")):
                 candidates.append(p)
@@ -210,27 +236,96 @@ class BlenderController:
         self.core.logs.record_event("blender", validated["action"], "ok", resp)
         return resp
 
+    def remap_cross_machine_operations(
+        self,
+        operations: List[Dict[str, Any]],
+        local_mesh_path: Optional[Path | str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Remap Kaggle/remote Linux paths inside downloaded blender_ops_bundle.json to local PC paths."""
+        allowed_roots = [
+            self.core.config.path("workspace").resolve(),
+            self.core.config.path("exports_dir").resolve(),
+            self.core.config.path("output_dir").resolve(),
+        ]
+        fallback_mesh = str(local_mesh_path or self.core.understanding.context.active_mesh_path or "").strip() or None
+        local_export_dir = self.core.config.path("exports_dir") / "Blender"
+        local_export_dir.mkdir(parents=True, exist_ok=True)
+
+        remapped: List[Dict[str, Any]] = []
+        for raw_op in operations:
+            op = {"action": raw_op.get("action"), "params": dict(raw_op.get("params") or {})}
+            if raw_op.get("confirmed"):
+                op["confirmed"] = True
+            action = op["action"]
+            params = op["params"]
+
+            if action == "import_asset":
+                raw_fp = str(params.get("filepath", "") or "")
+                cand = Path(raw_fp) if raw_fp else None
+                is_local_allowed = bool(
+                    cand
+                    and cand.is_file()
+                    and any(
+                        str(cand.resolve()).startswith(str(r))
+                        for r in allowed_roots
+                    )
+                )
+                if not is_local_allowed:
+                    fname = Path(raw_fp.replace("\\", "/")).name if raw_fp else ""
+                    searched = None
+                    if fname:
+                        for search_dir in (
+                            self.core.config.path("assets_dir") / "uploads",
+                            self.core.config.path("exports_dir"),
+                            self.core.config.path("output_dir"),
+                        ):
+                            hit = search_dir / fname
+                            if hit.is_file():
+                                searched = str(hit)
+                                break
+                    resolved_fp = searched or fallback_mesh
+                    if not resolved_fp:
+                        raise BlenderConnectionError(
+                            f"Imported bundle references '{raw_fp}' which is missing on this PC; upload/select your local .glb first.",
+                            code="LOCAL_MESH_MISSING",
+                            recoverable=True,
+                        )
+                    params["filepath"] = str(Path(resolved_fp).resolve())
+
+            elif action == "export_asset":
+                raw_out = str(params.get("filepath", "") or "")
+                fmt = str(params.get("format") or Path(raw_out.replace("\\", "/")).suffix.lstrip(".") or "fbx").lower()
+                stem = Path(raw_out.replace("\\", "/")).stem or "RED_AI_Asset"
+                safe_stem = self.core.files.sanitize_filename(stem, fallback="RED_AI_Asset")
+                params["format"] = fmt
+                params["filepath"] = str((local_export_dir / f"{safe_stem}.{fmt}").resolve())
+
+            remapped.append(op)
+        return remapped
+
     def execute_batch(
         self,
         operations: List[Dict[str, Any]],
         confirm_destructive: bool = False,
         save_bundle_if_offline: bool = True,
+        local_mesh_path: Optional[Path | str] = None,
     ) -> Dict[str, Any]:
+        remapped_ops = self.remap_cross_machine_operations(operations, local_mesh_path=local_mesh_path)
         ping = self.client.ping(connect_timeout=1.5)
         if ping is None and not self.detect_blender()["detected"]:
             bundle_path = None
             if save_bundle_if_offline:
-                bundle_path = self.core.blender_intelligence.save_instruction_bundle({"operations": operations})
+                bundle_path = self.core.blender_intelligence.save_instruction_bundle({"operations": remapped_ops})
             return {
                 "executed_live": False,
                 "reason": "Blender 5.1 bridge is not reachable and Blender is not installed in this runtime.",
-                "operation_count": len(operations),
+                "operation_count": len(remapped_ops),
                 "bundle_path": str(bundle_path) if bundle_path else None,
-                "operations": operations,
+                "operations": remapped_ops,
             }
 
         results = []
-        for op in operations:
+        for op in remapped_ops:
             results.append(self.execute_operation(op, confirm_destructive=confirm_destructive))
         return {
             "executed_live": True,

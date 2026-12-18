@@ -56,6 +56,8 @@ function setActiveMesh(meshPath) {
 
   const emptyEl = document.getElementById("dashViewportEmpty");
   if (emptyEl) emptyEl.classList.add("hidden");
+  const blMeshInfo = document.getElementById("blTransferMeshInfo");
+  if (blMeshInfo) blMeshInfo.textContent = `Active Mesh: ${meshPath.split(/[\\/]/).pop()}`;
 
   const dlUrl = `/api/files/download?path=${encodeURIComponent(meshPath)}`;
   for (const id of ["btnDashDownload", "t23dDownload", "mainPreviewDownload"]) {
@@ -137,6 +139,14 @@ async function refreshHealth() {
 
   const blDot = document.getElementById("pillBlenderDot");
   blDot.className = `status-dot ${h.blender.bridge_connected ? "green" : (h.blender.blender_detected ? "amber" : "red")}`;
+  const blLiveDot = document.getElementById("blLiveDot");
+  const blLiveText = document.getElementById("blLiveText");
+  if (blLiveDot && blLiveText) {
+    blLiveDot.className = `status-dot ${h.blender.bridge_connected ? "green" : (h.blender.blender_detected ? "amber" : "red")}`;
+    blLiveText.textContent = h.blender.bridge_connected
+      ? `Live Blender ${h.blender.detected_version || "5.1"} (${h.blender.host}:${h.blender.port})`
+      : (h.blender.blender_detected ? `Blender Detected (start bridge on ${h.blender.port})` : `${h.blender.host}:${h.blender.port} Offline`);
+  }
 
   const d = await api("/api/diagnostics").catch(() => null);
   if (d) {
@@ -656,6 +666,111 @@ window.addEventListener("DOMContentLoaded", () => {
     setActiveMesh(res.glb_path || res.mesh_path);
   };
 
+  const importMeshUpload = async (file) => {
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await api("/api/assets/upload-mesh", { method: "POST", body: fd });
+    setActiveMesh(res.mesh_path);
+    document.getElementById("geoOutputBox").textContent = JSON.stringify(res, null, 2);
+    document.getElementById("blenderOutput").textContent = JSON.stringify(res, null, 2);
+    showAlert(`Imported ${res.filename} into local workspace.`);
+    refreshLibrary();
+  };
+
+  const prevUploadBtn = document.getElementById("btnPreviewUploadMesh");
+  const prevUploadInp = document.getElementById("previewUploadFile");
+  if (prevUploadBtn && prevUploadInp) {
+    prevUploadBtn.onclick = () => prevUploadInp.click();
+    prevUploadInp.onchange = (e) => importMeshUpload(e.target.files[0]);
+  }
+
+  document.querySelectorAll("#blPresetChips .chip-btn").forEach((b) => {
+    b.onclick = () => { document.getElementById("blenderPrompt").value = b.dataset.blPrompt; };
+  });
+
+  const showBundleLink = (bundlePath) => {
+    const a = document.getElementById("btnBlDownloadBundle");
+    if (!a) return;
+    if (bundlePath) {
+      a.href = `/api/files/download?path=${encodeURIComponent(bundlePath)}`;
+      a.classList.remove("hidden");
+    } else {
+      a.classList.add("hidden");
+    }
+  };
+
+  const blMeshBtn = document.getElementById("btnBlUploadMesh");
+  const blMeshInp = document.getElementById("blUploadMeshFile");
+  if (blMeshBtn && blMeshInp) {
+    blMeshBtn.onclick = () => blMeshInp.click();
+    blMeshInp.onchange = (e) => importMeshUpload(e.target.files[0]);
+  }
+
+  const blBundleBtn = document.getElementById("btnBlImportBundle");
+  const blBundleInp = document.getElementById("blBundleFile");
+  if (blBundleBtn && blBundleInp) {
+    blBundleBtn.onclick = () => blBundleInp.click();
+    blBundleInp.onchange = async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const parsed = JSON.parse(await f.text());
+      const res = await api("/api/blender/import-bundle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bundle: parsed,
+          local_mesh_path: state.activeMeshPath,
+          execute: document.getElementById("blenderLiveExec").checked,
+          confirm_destructive: document.getElementById("blenderConfirmDestructive").checked,
+        }),
+      });
+      document.getElementById("blenderOutput").textContent = JSON.stringify(res, null, 2);
+      showBundleLink(res.bundle_path || (res.execution && res.execution.bundle_path));
+      refreshHealth();
+    };
+  }
+
+  const blLaunchBtn = document.getElementById("btnBlenderLaunch");
+  if (blLaunchBtn) {
+    blLaunchBtn.onclick = async () => {
+      const res = await api("/api/blender/launch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ headless: false }),
+      });
+      document.getElementById("blenderOutput").textContent = JSON.stringify(res, null, 2);
+      showAlert(res.already_running ? "Blender 5.1 bridge is already connected." : "Blender 5.1 launched and connected!");
+      refreshHealth();
+    };
+  }
+
+  const blSendBtn = document.getElementById("btnBlenderSendActive");
+  if (blSendBtn) {
+    blSendBtn.onclick = async () => {
+      if (!state.activeMeshPath) return showAlert("Upload a Kaggle .glb or select an asset first.");
+      const res = await api("/api/blender/execute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: "Open Blender and import this model",
+          asset_path: state.activeMeshPath,
+          execute: true,
+        }),
+      });
+      document.getElementById("blenderOutput").textContent = JSON.stringify(res, null, 2);
+      showBundleLink(res.bundle_path || (res.execution && res.execution.bundle_path));
+    };
+  }
+
+  const blInspectBtn = document.getElementById("btnBlenderInspect");
+  if (blInspectBtn) {
+    blInspectBtn.onclick = async () => {
+      const res = await api("/api/blender/scene", { method: "POST" });
+      document.getElementById("blenderStatusBox").textContent = JSON.stringify(res, null, 2);
+    };
+  }
+
   document.getElementById("btnBlenderPlan").onclick = async () => {
     const res = await api("/api/blender/plan", {
       method: "POST",
@@ -681,6 +796,7 @@ window.addEventListener("DOMContentLoaded", () => {
       }),
     });
     document.getElementById("blenderOutput").textContent = JSON.stringify(res, null, 2);
+    showBundleLink(res.bundle_path || (res.execution && res.execution.bundle_path));
   };
 
   refreshHealth();
