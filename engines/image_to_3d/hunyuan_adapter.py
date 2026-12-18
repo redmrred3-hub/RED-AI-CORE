@@ -7,11 +7,87 @@ import sys
 import time
 from typing import Any, Dict, Optional
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from core.exceptions import DatasetMissingError, DependencyError, GenerationError, GPUConstraintError, ModelLoadError
 
 log = logging.getLogger("red_ai.image_to_3d")
+
+
+def _extract_studio_matte(img: Image.Image) -> Image.Image:
+    """Fallback foreground segmentation for studio/white-backdrop renders when rembg is absent."""
+    import numpy as np
+    from scipy import ndimage
+
+    rgba = np.array(img.convert("RGBA"), dtype=np.uint8)
+    rgb = rgba[..., :3].astype(np.float32)
+    h, w = rgb.shape[:2]
+    if h < 16 or w < 16:
+        return img.convert("RGBA")
+
+    patch = max(4, min(14, min(h, w) // 16))
+    corners = [
+        rgb[:patch, :patch].reshape(-1, 3),
+        rgb[:patch, -patch:].reshape(-1, 3),
+        rgb[-patch:, :patch].reshape(-1, 3),
+        rgb[-patch:, -patch:].reshape(-1, 3),
+    ]
+    corner_means = np.array([c.mean(axis=0) for c in corners])
+    corner_stds = np.array([c.std(axis=0).mean() for c in corners])
+
+    # Only strip backdrop if perimeter corners look like a studio backdrop
+    if float(corner_stds.mean()) > 28.0 or float(np.max(np.ptp(corner_means, axis=0))) > 55.0:
+        return img.convert("RGBA")
+
+    bg_color = np.median(np.vstack(corners), axis=0)
+    dist = np.linalg.norm(rgb - bg_color[None, None, :], axis=2)
+
+    # Pixels close to border color + border-connected flood fill preserve bright interior parts
+    tol = max(24.0, min(52.0, 22.0 + float(corner_stds.mean()) * 1.4))
+    bg_candidate = dist < tol
+    labeled, _ = ndimage.label(bg_candidate)
+    border_labels = np.unique(
+        np.concatenate([labeled[0, :], labeled[-1, :], labeled[:, 0], labeled[:, -1]])
+    )
+    border_labels = border_labels[border_labels > 0]
+    if len(border_labels) == 0:
+        return img.convert("RGBA")
+
+    bg_connected = np.isin(labeled, border_labels)
+    fg_mask = ~bg_connected
+    fg_mask = ndimage.binary_fill_holes(fg_mask)
+    fg_mask = ndimage.binary_opening(fg_mask, iterations=1)
+    fg_ratio = float(fg_mask.mean())
+    if fg_ratio < 0.06 or fg_ratio > 0.94:
+        return img.convert("RGBA")
+
+    # Soft feather near edges
+    alpha = (fg_mask.astype(np.float32) * 255.0).clip(0, 255).astype(np.uint8)
+    alpha_img = Image.fromarray(alpha, mode="L").filter(ImageFilter.GaussianBlur(radius=1.0))
+    rgba[..., 3] = np.array(alpha_img, dtype=np.uint8)
+    return Image.fromarray(rgba, mode="RGBA")
+
+
+def _center_and_pad_square(img: Image.Image, margin_ratio: float = 0.12) -> Image.Image:
+    """Tightly crop to non-transparent subject and center-pad on a square transparent canvas."""
+    import numpy as np
+
+    rgba = img.convert("RGBA")
+    arr = np.array(rgba)
+    mask = arr[..., 3] > 24
+    if not mask.any() or mask.all():
+        return rgba
+
+    ys, xs = np.where(mask)
+    y0, y1 = int(ys.min()), int(ys.max()) + 1
+    x0, x1 = int(xs.min()), int(xs.max()) + 1
+    cropped = rgba.crop((x0, y0, x1, y1))
+    cw, ch = cropped.size
+    side = max(cw, ch)
+    canvas_side = max(side + 4, int(round(side / max(0.4, 1.0 - 2.0 * margin_ratio))))
+    canvas = Image.new("RGBA", (canvas_side, canvas_side), (0, 0, 0, 0))
+    canvas.paste(cropped, ((canvas_side - cw) // 2, (canvas_side - ch) // 2), cropped)
+    return canvas
 
 
 class HunyuanImageTo3DEngine:
@@ -166,11 +242,12 @@ class HunyuanImageTo3DEngine:
                     self._rembg_worker = BackgroundRemover()
                 img = self._rembg_worker(img.convert("RGB"))
             except Exception as exc:
-                log.info("BackgroundRemover unavailable or skipped (%s); using direct RGBA conversion.", exc)
-                img = img.convert("RGBA")
+                log.info("BackgroundRemover unavailable (%s); running studio corner-flood matte extractor.", exc)
+                img = _extract_studio_matte(img)
         else:
             img = img.convert("RGBA")
-        return img
+
+        return _center_and_pad_square(img, margin_ratio=0.12)
 
     def generate(
         self,

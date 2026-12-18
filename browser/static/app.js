@@ -183,6 +183,40 @@ window.addEventListener("DOMContentLoaded", () => {
     showAlert(`Backup verified: ${res.backup_path} (${res.file_count} files)`);
   };
 
+  const renderChatFeed = (messages, suggestions) => {
+    const feed = document.getElementById("cmdChatFeed");
+    if (feed && Array.isArray(messages) && messages.length) {
+      feed.innerHTML = messages.map((m) => `<div class="chat-msg ${m.role === "user" ? "user" : "assistant"}">${escapeHtml(m.content)}</div>`).join("");
+      feed.scrollTop = feed.scrollHeight;
+    }
+    const sugWrap = document.getElementById("cmdSuggestions");
+    if (sugWrap && Array.isArray(suggestions) && suggestions.length) {
+      sugWrap.innerHTML = suggestions.map((s) => `<button class="chip-btn" type="button" data-prompt="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join("");
+      sugWrap.querySelectorAll(".chip-btn").forEach((b) => {
+        b.onclick = () => { document.getElementById("cmdInput").value = b.dataset.prompt; };
+      });
+    }
+  };
+
+  document.querySelectorAll("#cmdSuggestions .chip-btn").forEach((b) => {
+    b.onclick = () => { document.getElementById("cmdInput").value = b.dataset.prompt; };
+  });
+
+  document.getElementById("btnExecuteCmd").onclick = async () => {
+    const prompt = document.getElementById("cmdInput").value;
+    const res = await api("/api/assistant/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, mesh_path: state.activeMeshPath, allow_procedural_fallback: true }),
+    });
+    document.getElementById("cmdPlanBox").textContent = JSON.stringify(res, null, 2);
+    document.getElementById("cmdInput").value = "";
+    renderChatFeed(res.chat_history, res.suggestions);
+    const outMesh = res.active_mesh_path || (res.generation && (res.generation.glb_path || res.generation.mesh_path)) || (res.geometry && res.geometry.mesh_path) || (res.texture && res.texture.glb_path);
+    if (outMesh) setActiveMesh(outMesh);
+    refreshLibrary();
+  };
+
   document.getElementById("btnAnalyzeCmd").onclick = async () => {
     const prompt = document.getElementById("cmdInput").value;
     const plan = await api("/api/understand", {

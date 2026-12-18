@@ -24,6 +24,14 @@ def test_fastapi_studio_endpoints(isolated_core):
     assert u.status_code == 200
     assert u.json()["task_type"] == "text_to_3d"
 
+    # Conversational Assistant endpoints
+    ac = client.post("/api/assistant/chat", json={"prompt": "What GPU models are ready right now?"})
+    assert ac.status_code == 200
+    assert ac.json()["plan"]["task_type"] == "assistant_advice"
+    assert len(ac.json()["chat_history"]) == 2
+    assert client.get("/api/assistant/history").status_code == 200
+    assert client.post("/api/assistant/clear").status_code == 200
+
     # Text-to-3D generation endpoint (CPU procedural fallback)
     g = client.post("/api/generate/text", json={"prompt": "Create a wooden table", "allow_procedural_fallback": True})
     assert g.status_code == 200

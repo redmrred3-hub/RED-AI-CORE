@@ -11,21 +11,37 @@ import trimesh
 
 from core.exceptions import GenerationError, GPUConstraintError
 from intelligence.extractor import extract_parameters
+from intelligence.prompt_enhancer import enhance_3d_prompt
 
 log = logging.getLogger("red_ai.text_to_3d")
 
 
-def _make_box(extents: tuple[float, float, float], translate: tuple[float, float, float], rotate_x: float = 0.0, rotate_y: float = 0.0) -> trimesh.Trimesh:
+def _make_box(
+    extents: tuple[float, float, float],
+    translate: tuple[float, float, float],
+    rotate_x: float = 0.0,
+    rotate_y: float = 0.0,
+    rotate_z: float = 0.0,
+) -> trimesh.Trimesh:
     box = trimesh.creation.box(extents=extents)
     if rotate_x:
         box.apply_transform(trimesh.transformations.rotation_matrix(rotate_x, [1, 0, 0]))
     if rotate_y:
         box.apply_transform(trimesh.transformations.rotation_matrix(rotate_y, [0, 1, 0]))
+    if rotate_z:
+        box.apply_transform(trimesh.transformations.rotation_matrix(rotate_z, [0, 0, 1]))
     box.apply_translation(translate)
     return box
 
 
-def _make_cylinder(radius: float, height: float, translate: tuple[float, float, float], rotate_x: float = 0.0, rotate_y: float = 0.0, sections: int = 32) -> trimesh.Trimesh:
+def _make_cylinder(
+    radius: float,
+    height: float,
+    translate: tuple[float, float, float],
+    rotate_x: float = 0.0,
+    rotate_y: float = 0.0,
+    sections: int = 32,
+) -> trimesh.Trimesh:
     cyl = trimesh.creation.cylinder(radius=radius, height=height, sections=sections)
     if rotate_x:
         cyl.apply_transform(trimesh.transformations.rotation_matrix(rotate_x, [1, 0, 0]))
@@ -35,54 +51,145 @@ def _make_cylinder(radius: float, height: float, translate: tuple[float, float, 
     return cyl
 
 
+def _make_cone(
+    radius: float,
+    height: float,
+    translate: tuple[float, float, float],
+    rotate_x: float = 0.0,
+    sections: int = 28,
+) -> trimesh.Trimesh:
+    cone = trimesh.creation.cone(radius=radius, height=height, sections=sections)
+    if rotate_x:
+        cone.apply_transform(trimesh.transformations.rotation_matrix(rotate_x, [1, 0, 0]))
+    cone.apply_translation(translate)
+    return cone
+
+
 def build_procedural_mesh(
     prompt: str,
     archetype: str,
     dimensions: Optional[Dict[str, float]] = None,
 ) -> trimesh.Trimesh:
-    """Create a multi-part parametric fallback mesh on CPU when GPU/neural weights are unavailable."""
+    """Create a richly detailed multi-part parametric mesh on CPU when GPU/neural weights are unavailable."""
     lower = (prompt or "").lower()
     parts: List[trimesh.Trimesh] = []
 
-    if archetype == "vehicle" or any(k in lower for k in ("vehicle", "tank", "rover", "apc", "car")):
-        # Multi-part armored chassis + sloped glacis + turret + barrel + wheel hubs + fenders
+    if archetype == "vehicle" or any(k in lower for k in ("vehicle", "tank", "rover", "apc", "car", "drone")):
+        # Armored chassis + upper deck + sloped glacis + reactive armor skirt + turret + sensor pod + coax barrel + 6 wheels
         parts.append(_make_box((2.3, 4.4, 0.72), (0.0, 0.0, 0.78)))
         parts.append(_make_box((2.15, 1.0, 0.48), (0.0, 2.05, 0.68), rotate_x=-0.35))
-        parts.append(_make_box((1.65, 2.1, 0.48), (0.0, -0.15, 1.36)))
-        parts.append(_make_box((1.15, 1.25, 0.36), (0.0, -0.2, 1.66)))
-        parts.append(_make_cylinder(0.11, 2.25, (0.0, 1.25, 1.64), rotate_x=np.pi / 2))
-        parts.append(_make_cylinder(0.16, 0.35, (0.0, 2.38, 1.64), rotate_x=np.pi / 2))
+        parts.append(_make_box((2.10, 0.9, 0.42), (0.0, -2.05, 0.75), rotate_x=0.25))
+        parts.append(_make_box((1.65, 2.1, 0.50), (0.0, -0.15, 1.38)))
+        parts.append(_make_box((1.15, 1.25, 0.36), (0.0, -0.2, 1.70)))
+        parts.append(_make_box((0.42, 0.42, 0.24), (-0.42, -0.35, 1.98)))
+        parts.append(_make_cylinder(0.11, 2.35, (0.0, 1.30, 1.66), rotate_x=np.pi / 2))
+        parts.append(_make_cylinder(0.16, 0.36, (0.0, 2.48, 1.66), rotate_x=np.pi / 2))
         for sx in (-1.28, 1.28):
-            parts.append(_make_box((0.28, 4.1, 0.14), (sx * 0.92, 0.0, 1.08)))
+            parts.append(_make_box((0.28, 4.1, 0.16), (sx * 0.92, 0.0, 1.08)))
             for sy in (-1.45, 0.0, 1.45):
                 parts.append(_make_cylinder(0.45, 0.42, (sx, sy, 0.45), rotate_y=np.pi / 2))
                 parts.append(_make_cylinder(0.22, 0.48, (sx, sy, 0.45), rotate_y=np.pi / 2))
-    elif archetype == "building" or any(k in lower for k in ("building", "house", "bunker", "tower", "warehouse")):
-        parts.append(_make_box((6.6, 5.6, 0.36), (0.0, 0.0, 0.18)))
-        parts.append(_make_box((5.8, 4.8, 4.2), (0.0, 0.0, 2.46)))
-        parts.append(_make_box((6.2, 5.2, 0.35), (0.0, 0.0, 4.72)))
-        parts.append(_make_box((2.0, 0.45, 2.6), (0.0, 2.45, 1.65)))
-        for sx in (-2.5, 2.5):
-            for sy in (-2.0, 2.0):
-                parts.append(_make_box((0.46, 0.46, 4.4), (sx, sy, 2.56)))
+
+    elif archetype == "building" or any(k in lower for k in ("building", "house", "bunker", "tower", "warehouse", "ruin")):
+        parts.append(_make_box((6.8, 5.8, 0.38), (0.0, 0.0, 0.19)))
+        parts.append(_make_box((5.8, 4.8, 4.2), (0.0, 0.0, 2.48)))
+        parts.append(_make_box((6.2, 5.2, 0.32), (0.0, 0.0, 4.74)))
+        parts.append(_make_box((6.3, 5.3, 0.36), (0.0, 0.0, 5.05)))
+        # Rooftop condenser / stairwell penthouse + antenna mast
+        parts.append(_make_box((1.9, 1.6, 0.95), (-1.2, -0.7, 5.55)))
+        parts.append(_make_cylinder(0.05, 1.6, (1.8, 1.2, 5.95)))
+        parts.append(_make_box((2.1, 0.50, 2.65), (0.0, 2.48, 1.68)))
+        for sx in (-2.55, 2.55):
+            for sy in (-2.05, 2.05):
+                parts.append(_make_box((0.52, 0.52, 4.5), (sx, sy, 2.60)))
         for wy in (-1.2, 1.2):
-            for wz in (1.7, 3.3):
-                parts.append(_make_box((6.05, 0.9, 0.8), (0.0, wy, wz)))
-    elif archetype == "furniture" or any(k in lower for k in ("table", "desk", "bench")):
-        parts.append(_make_box((1.8, 0.95, 0.07), (0.0, 0.0, 0.76)))
-        parts.append(_make_box((1.65, 0.80, 0.08), (0.0, 0.0, 0.69)))
-        for sx in (-0.78, 0.78):
-            for sy in (-0.36, 0.36):
-                parts.append(_make_cylinder(0.042, 0.72, (sx, sy, 0.36)))
+            for wz in (1.75, 3.35):
+                parts.append(_make_box((6.05, 0.95, 0.85), (0.0, wy, wz)))
+
+    elif archetype == "furniture" or any(k in lower for k in ("table", "chair", "desk", "bench")):
+        if "chair" in lower:
+            parts.append(_make_box((0.52, 0.50, 0.06), (0.0, 0.0, 0.46)))
+            parts.append(_make_box((0.48, 0.06, 0.54), (0.0, -0.22, 0.74)))
+            for sx in (-0.21, 0.21):
+                for sy in (-0.20, 0.20):
+                    parts.append(_make_cylinder(0.024, 0.45, (sx, sy, 0.225)))
+            for sx in (-0.21, 0.21):
+                parts.append(_make_cylinder(0.022, 0.50, (sx, -0.22, 0.72)))
+        else:
+            parts.append(_make_box((1.8, 0.95, 0.07), (0.0, 0.0, 0.76)))
+            parts.append(_make_box((1.65, 0.80, 0.08), (0.0, 0.0, 0.69)))
+            parts.append(_make_box((1.52, 0.05, 0.05), (0.0, 0.0, 0.22)))
+            for sx in (-0.78, 0.78):
+                parts.append(_make_box((0.05, 0.70, 0.05), (sx, 0.0, 0.22)))
+                for sy in (-0.36, 0.36):
+                    parts.append(_make_cylinder(0.042, 0.72, (sx, sy, 0.36)))
+
+    elif archetype == "weapon" or any(k in lower for k in ("sword", "rifle", "cannon", "blade", "gun", "weapon")):
+        if any(k in lower for k in ("sword", "blade", "axe")):
+            parts.append(_make_cylinder(0.035, 0.28, (0.0, 0.0, 0.14)))
+            parts.append(_make_box((0.36, 0.07, 0.045), (0.0, 0.0, 0.30)))
+            parts.append(_make_box((0.09, 0.025, 1.05), (0.0, 0.0, 0.84)))
+            parts.append(_make_cone(0.055, 0.22, (0.0, 0.0, 1.47)))
+            parts.append(trimesh.creation.icosphere(subdivisions=2, radius=0.055).apply_translation((0.0, 0.0, -0.02)))
+        else:
+            # Sci-fi rifle / carbine silhouette
+            parts.append(_make_box((0.10, 0.68, 0.16), (0.0, 0.0, 0.42)))
+            parts.append(_make_box((0.08, 0.32, 0.13), (0.0, -0.44, 0.38)))
+            parts.append(_make_box((0.06, 0.12, 0.26), (0.0, 0.08, 0.22), rotate_x=0.2))
+            parts.append(_make_box((0.05, 0.09, 0.18), (0.0, -0.18, 0.25), rotate_x=-0.3))
+            parts.append(_make_box((0.06, 0.24, 0.07), (0.0, 0.04, 0.54)))
+            parts.append(_make_cylinder(0.028, 0.52, (0.0, 0.56, 0.44), rotate_x=np.pi / 2))
+
+    elif archetype == "character_mech" or any(k in lower for k in ("mech", "robot", "android", "cyborg", "bot")):
+        # Articulated bipedal mech: torso, chest core, visor head, shoulder pauldrons, arms, pelvis, dual legs/feet
+        parts.append(_make_box((0.78, 0.52, 0.68), (0.0, 0.0, 1.45)))
+        parts.append(_make_box((0.44, 0.56, 0.26), (0.0, 0.04, 1.48)))
+        parts.append(_make_box((0.36, 0.34, 0.30), (0.0, 0.02, 1.98)))
+        parts.append(_make_box((0.30, 0.22, 0.24), (0.0, 0.0, 1.00)))
+        for sx in (-0.54, 0.54):
+            parts.append(_make_box((0.34, 0.40, 0.26), (sx, 0.0, 1.68)))
+            parts.append(_make_cylinder(0.11, 0.56, (sx * 1.06, 0.0, 1.28)))
+            parts.append(_make_box((0.18, 0.20, 0.24), (sx * 1.06, 0.08, 0.92)))
+        for sx in (-0.24, 0.24):
+            parts.append(_make_cylinder(0.14, 0.48, (sx, 0.0, 0.72)))
+            parts.append(_make_cylinder(0.12, 0.48, (sx, 0.0, 0.28)))
+            parts.append(_make_box((0.24, 0.42, 0.12), (sx, 0.08, 0.06)))
+
+    elif archetype == "nature" or any(k in lower for k in ("tree", "rock", "boulder", "crystal", "pine")):
+        if "tree" in lower or "pine" in lower:
+            parts.append(_make_cylinder(0.18, 1.4, (0.0, 0.0, 0.70), sections=20))
+            parts.append(_make_cone(1.05, 1.4, (0.0, 0.0, 1.65), sections=18))
+            parts.append(_make_cone(0.82, 1.25, (0.0, 0.0, 2.35), sections=18))
+            parts.append(_make_cone(0.55, 1.05, (0.0, 0.0, 2.95), sections=16))
+        else:
+            for i in range(5):
+                ang = i * (2 * np.pi / 5)
+                parts.append(_make_cone(0.32 + 0.06 * (i % 2), 1.1 + 0.35 * (i % 3), (np.cos(ang) * 0.25, np.sin(ang) * 0.25, 0.6), rotate_x=0.18 * (i % 2 - 0.5), sections=6))
+            parts.append(_make_cylinder(0.75, 0.28, (0.0, 0.0, 0.14), sections=10))
+
+    elif archetype == "prop" or any(k in lower for k in ("barrel", "crate", "container", "generator", "console")):
+        if "barrel" in lower:
+            parts.append(_make_cylinder(0.45, 1.12, (0.0, 0.0, 0.56), sections=36))
+            for rz in (0.12, 0.42, 0.72, 1.04):
+                parts.append(_make_cylinder(0.475, 0.055, (0.0, 0.0, rz), sections=36))
+        else:
+            parts.append(_make_box((1.2, 0.9, 0.85), (0.0, 0.0, 0.44)))
+            parts.append(_make_box((1.28, 0.98, 0.12), (0.0, 0.0, 0.88)))
+            parts.append(_make_box((1.28, 0.98, 0.10), (0.0, 0.0, 0.05)))
+            for sx in (-0.42, 0.0, 0.42):
+                parts.append(_make_box((0.12, 0.96, 0.68), (sx, 0.0, 0.46)))
+
     elif "sphere" in lower:
         parts.append(trimesh.creation.icosphere(subdivisions=4, radius=0.85))
     elif "cylinder" in lower:
         parts.append(_make_cylinder(0.6, 1.6, (0.0, 0.0, 0.8), sections=48))
     else:
-        parts.append(_make_box((1.4, 1.4, 1.1), (0.0, 0.0, 0.55)))
-        parts.append(_make_box((1.52, 1.52, 0.14), (0.0, 0.0, 1.14)))
-        parts.append(_make_box((1.52, 1.52, 0.14), (0.0, 0.0, 0.07)))
-        parts.append(_make_cylinder(0.28, 1.56, (0.0, 0.0, 0.6), rotate_x=np.pi / 2))
+        # Articulated industrial hero prop fallback
+        parts.append(_make_box((1.4, 1.4, 1.05), (0.0, 0.0, 0.56)))
+        parts.append(_make_box((1.54, 1.54, 0.14), (0.0, 0.0, 1.12)))
+        parts.append(_make_box((1.54, 1.54, 0.14), (0.0, 0.0, 0.07)))
+        parts.append(_make_cylinder(0.32, 1.62, (0.0, 0.0, 0.60), rotate_x=np.pi / 2))
+        parts.append(_make_cylinder(0.32, 1.62, (0.0, 0.0, 0.60), rotate_y=np.pi / 2))
 
     combined = trimesh.util.concatenate(parts)
 
@@ -152,15 +259,28 @@ class TextTo3DEngine:
         except Exception:
             pass
 
-    def _generate_reference_image(self, prompt: str, style: Optional[str], seed: int) -> Path:
+    def _generate_reference_image(
+        self,
+        prompt: str,
+        style: Optional[str],
+        seed: int,
+        archetype: str = "generic_object",
+        material_preset: Optional[str] = None,
+        enhance_prompt: bool = True,
+    ) -> tuple[Path, str]:
         import torch
 
         pipe = self.core.models.acquire(self.T2I_MODEL_NAME, require_cuda=True)
-        styled_prompt = (
-            f"3d model render of {prompt}, {style or 'realistic'}, three-quarter front view, "
-            "full object centered with padding, isolated on pure solid white background, "
-            "clean studio lighting, sharp edges, no floor, no text, no watermark"
-        )
+        if enhance_prompt:
+            styled_prompt = enhance_3d_prompt(
+                prompt=prompt,
+                style=style,
+                archetype=archetype,
+                material_preset=material_preset,
+            )
+        else:
+            styled_prompt = prompt
+
         if self._t2i_is_turbo:
             steps = int(self.core.config.get("generation.text_to_image.steps", 4))
             guidance = float(self.core.config.get("generation.text_to_image.guidance_scale", 0.0))
@@ -194,7 +314,7 @@ class TextTo3DEngine:
         safe = self.core.files.sanitize_filename(prompt[:40], fallback="t2i")
         img_path = assets_dir / f"t2i_{safe}_{seed}.png"
         image.save(str(img_path))
-        return img_path
+        return img_path, styled_prompt
 
     def generate(
         self,
@@ -208,6 +328,7 @@ class TextTo3DEngine:
         export_formats: Optional[List[str]] = None,
         allow_procedural_fallback: Optional[bool] = None,
         project_colors: bool = True,
+        enhance_prompt: bool = True,
         task_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not prompt or not prompt.strip():
@@ -238,7 +359,14 @@ class TextTo3DEngine:
             try:
                 if task_id:
                     self.core.tasks.update_progress(task_id, 20.0, "text_to_image_stage")
-                ref_img = self._generate_reference_image(prompt=prompt, style=style or parsed["style"], seed=seed_val)
+                ref_img, final_t2i_prompt = self._generate_reference_image(
+                    prompt=prompt,
+                    style=style or parsed["style"],
+                    seed=seed_val,
+                    archetype=parsed["archetype"],
+                    material_preset=parsed.get("material_preset"),
+                    enhance_prompt=enhance_prompt,
+                )
                 if task_id:
                     self.core.tasks.update_progress(task_id, 55.0, "image_to_3d_stage")
                 i23d_res = self.core.image_to_3d.generate(
@@ -253,6 +381,7 @@ class TextTo3DEngine:
                 )
                 i23d_res["pipeline"] = "text_to_image_to_3d"
                 i23d_res["reference_image"] = str(ref_img)
+                i23d_res["enhanced_prompt"] = final_t2i_prompt
                 i23d_res["neural_generation"] = True
                 i23d_res["prompt"] = prompt
                 i23d_res["duration_sec"] = round(time.perf_counter() - t0, 2)
@@ -307,6 +436,7 @@ class TextTo3DEngine:
                 "neural_unavailable_reason": neural_error or "CUDA GPU or Hunyuan3D dataset not present locally",
                 "archetype": parsed["archetype"],
                 "style": style or parsed["style"],
+                "enhanced_prompt": parsed["enhanced_prompt"],
                 "dimensions": dims,
                 "geometry": geom_res["after_stats"],
                 "exports": geom_res["exports"],
@@ -323,6 +453,8 @@ class TextTo3DEngine:
             "neural_generation": False,
             "neural_unavailable_reason": neural_error or "CUDA GPU / Hunyuan3D dataset not available in current runtime",
             "prompt": prompt,
+            "enhanced_prompt": parsed["enhanced_prompt"],
+            "archetype": parsed["archetype"],
             "reference_image": None,
             "mesh_path": str(final_path),
             "glb_path": str(geom_res["exports"].get("glb", {}).get("path", final_path)),
@@ -331,7 +463,7 @@ class TextTo3DEngine:
             "geometry": geom_res["after_stats"],
             "duration_sec": elapsed,
             "message": (
-                f"Generated parametric fallback {final_path.name} ({geom_res['after_stats']['faces']} faces). "
-                + (f"Neural reason: {neural_error}" if neural_error else "Requires Kaggle CUDA GPU + Hunyuan3D-2.1.")
+                f"Generated parametric {parsed['archetype']} {final_path.name} ({geom_res['after_stats']['faces']} faces). "
+                + (f"Neural reason: {neural_error}" if neural_error else "Requires Kaggle CUDA GPU + Hunyuan3D-2.1 for neural mode.")
             ),
         }

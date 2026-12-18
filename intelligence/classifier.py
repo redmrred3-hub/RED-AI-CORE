@@ -25,16 +25,29 @@ _UNREAL_PATTERNS = re.compile(
 )
 _MATERIAL_PATTERNS = re.compile(
     r"\b(material|materials|texture|textures|pbr|albedo|roughness|metallic|metal|wood|wooden|"
-    r"concrete|rust|steel|armor|paint|shader|color|skin)\b",
+    r"concrete|rust|rusted|steel|armor|titanium|brass|gold|paint|shader|color|skin)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_MATERIAL_REQUEST = re.compile(
+    r"\b(material|materials|texture|textures|pbr|albedo|roughness|metallic|shader|retexture|uv\s*texture)\b",
     re.IGNORECASE,
 )
 _GEOMETRY_PATTERNS = re.compile(
     r"\b(detailed|detail|optimize|optimise|cleanup|clean up|repair|normals|retopo|simplify|"
-    r"reduce faces|low poly|watertight|manifold|validate mesh|inspect mesh|fix mesh)\b",
+    r"reduce faces|decimate|low poly|watertight|manifold|fix mesh)\b",
+    re.IGNORECASE,
+)
+_INSPECT_PATTERNS = re.compile(
+    r"\b(inspect|audit|check\s+(?:mesh|active mesh|this mesh|topology|uvs?|poly(?:count)?|geometry|scale)|"
+    r"validate\s+mesh|how many\s+(?:tris|triangles|faces|verts|vertices|polys?)|(?:active|this|current)\s+(?:poly|triangle)\s*count)\b",
+    re.IGNORECASE,
+)
+_ADVISORY_PATTERNS = re.compile(
+    r"(?:^\s*(?:what|how\s+(?:to|do|should|can)|why|which|where|when|who|help|capabilities|status|explain|suggest|recommend|advise)\b|\?\s*$)",
     re.IGNORECASE,
 )
 _CREATION_PATTERNS = re.compile(
-    r"\b(create|generate|make|build|model|design|synthesize|craft|render|produce)\b",
+    r"\b(create|generate|make|build|design|synthesize|craft|render|produce)\b",
     re.IGNORECASE,
 )
 _IMAGE_REF_PATTERNS = re.compile(
@@ -59,11 +72,19 @@ def classify_intent(
             reasons.append("Mesh and material keywords present alongside image reference")
             return IntentMatch("material_texture", 0.90, [], reasons)
         reasons.append("Image input provided for Image-to-3D generation")
-        if _MATERIAL_PATTERNS.search(lower):
+        if _EXPLICIT_MATERIAL_REQUEST.search(lower):
             secondary.append("material_texture")
         if _UNREAL_PATTERNS.search(lower):
             secondary.append("unreal_export")
         return IntentMatch("image_to_3d", 0.94, secondary, reasons)
+
+    if _INSPECT_PATTERNS.search(lower) and not _CREATION_PATTERNS.search(lower) and "blender" not in lower:
+        reasons.append("Mesh inspection and topology audit request detected")
+        return IntentMatch("inspect_asset", 0.92, [], reasons)
+
+    if _ADVISORY_PATTERNS.search(lower) and not _CREATION_PATTERNS.search(lower) and not _BLENDER_PATTERNS.search(lower):
+        reasons.append("Conversational question or 3D engineering advisory request detected")
+        return IntentMatch("assistant_advice", 0.90, [], reasons)
 
     if _UNREAL_PATTERNS.search(lower) and not _CREATION_PATTERNS.search(lower) and not _BLENDER_PATTERNS.search(lower):
         reasons.append("Unreal Engine export keywords matched")
@@ -93,36 +114,47 @@ def classify_intent(
         reasons.append("Explicit Blender operation or scene instruction detected")
         if _UNREAL_PATTERNS.search(lower):
             secondary.append("unreal_export")
-        if _MATERIAL_PATTERNS.search(lower):
+        if _EXPLICIT_MATERIAL_REQUEST.search(lower):
             secondary.append("material_texture")
         return IntentMatch("blender_operation", 0.93, secondary, reasons)
 
     # Requests modifying an existing mesh ("Make this object more detailed", "Add materials to this model")
     if _GEOMETRY_PATTERNS.search(lower) and (
-        has_mesh or any(ref in lower for ref in ("this object", "this model", "this mesh", "the mesh", "it"))
+        has_mesh or any(ref in lower for ref in ("this object", "this model", "this mesh", "the mesh", "it", "optimize", "decimate", "repair"))
     ):
         reasons.append("Geometry optimization/detailing request on existing model")
-        if _MATERIAL_PATTERNS.search(lower):
+        if _EXPLICIT_MATERIAL_REQUEST.search(lower):
             secondary.append("material_texture")
         if _UNREAL_PATTERNS.search(lower):
             secondary.append("unreal_export")
         return IntentMatch("geometry_process", 0.89, secondary, reasons)
 
     if _MATERIAL_PATTERNS.search(lower) and (
-        has_mesh or any(ref in lower for ref in ("this object", "this model", "this mesh", "add materials", "apply a material"))
-    ):
+        has_mesh
+        or _EXPLICIT_MATERIAL_REQUEST.search(lower)
+        or any(ref in lower for ref in ("this object", "this model", "this mesh", "add materials", "apply a material"))
+    ) and not _CREATION_PATTERNS.search(lower):
         reasons.append("Material/texture assignment request on existing model")
         if _UNREAL_PATTERNS.search(lower):
             secondary.append("unreal_export")
         return IntentMatch("material_texture", 0.91, secondary, reasons)
 
-    if _UNREAL_PATTERNS.search(lower):
+    # Explicit "Add/Apply <preset> material(s) to this model" even if "make" is absent
+    if _MATERIAL_PATTERNS.search(lower) and any(
+        ref in lower for ref in ("this object", "this model", "this mesh", "add materials", "apply a material", "apply ")
+    ):
+        reasons.append("Explicit material/texture assignment request")
+        if _UNREAL_PATTERNS.search(lower):
+            secondary.append("unreal_export")
+        return IntentMatch("material_texture", 0.91, secondary, reasons)
+
+    if _UNREAL_PATTERNS.search(lower) and not _CREATION_PATTERNS.search(lower):
         reasons.append("Unreal Engine preparation requested")
         return IntentMatch("unreal_export", 0.87, [], reasons)
 
     if text and _CREATION_PATTERNS.search(lower):
         reasons.append("3D asset creation prompt detected")
-        if _MATERIAL_PATTERNS.search(lower):
+        if _EXPLICIT_MATERIAL_REQUEST.search(lower):
             secondary.append("material_texture")
         if _UNREAL_PATTERNS.search(lower):
             secondary.append("unreal_export")
@@ -133,9 +165,13 @@ def classify_intent(
 
     if text:
         reasons.append("Defaulting free-form object description to Text-to-3D pipeline")
+        if _EXPLICIT_MATERIAL_REQUEST.search(lower):
+            secondary.append("material_texture")
+        if _UNREAL_PATTERNS.search(lower):
+            secondary.append("unreal_export")
         return IntentMatch("text_to_3d", 0.72, secondary, reasons)
 
     if has_mesh:
-        return IntentMatch("geometry_process", 0.75, [], ["Mesh provided without prompt; defaulting to inspection"])
+        return IntentMatch("inspect_asset", 0.75, [], ["Mesh provided without prompt; defaulting to topology inspection"])
 
-    return IntentMatch("system_command", 0.50, [], ["No prompt, image, or mesh provided"])
+    return IntentMatch("assistant_advice", 0.60, [], ["No prompt, image, or mesh provided; returning assistant guidance"])

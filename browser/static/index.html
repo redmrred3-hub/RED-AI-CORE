@@ -67,15 +67,27 @@
       <!-- 1. DASHBOARD -->
       <section class="panel active" id="sec-dashboard">
         <div class="hero-grid">
-          <div class="card glow-red">
-            <h2>RED AI Command Center</h2>
-            <p class="muted">Describe a 3D asset, optimization, material pass, Blender 5.1 command, or Unreal Engine 5.8 export.</p>
-            <textarea id="cmdInput" rows="3" placeholder="e.g. Create a futuristic military vehicle / Make this object more detailed / Open Blender and create a wooden table"></textarea>
-            <div class="row-actions">
-              <button class="btn-neon-blue" id="btnAnalyzeCmd">Analyze Intent</button>
-              <button class="btn-neon-red" id="btnQuickText3D">Generate 3D</button>
+          <div class="card">
+            <h2>RED AI 3D Maker Assistant</h2>
+            <p class="muted">Describe a 3D model, refine geometry or PBR materials, audit topology, control Blender 5.1, or prepare Unreal Engine 5.8 exports.</p>
+            <div class="chat-feed" id="cmdChatFeed">
+              <div class="chat-msg assistant">RED AI Assistant ready. Try creating a futuristic military vehicle, building a mech robot, applying custom PBR materials, or inspecting an active mesh.</div>
             </div>
-            <pre class="code-box" id="cmdPlanBox">Awaiting instruction...</pre>
+            <div class="row-actions" id="cmdSuggestions">
+              <button class="chip-btn" type="button" data-prompt="Create a futuristic military vehicle">Military Vehicle</button>
+              <button class="chip-btn" type="button" data-prompt="Build a sci-fi bipedal mech robot">Mech Robot</button>
+              <button class="chip-btn" type="button" data-prompt="Inspect active mesh topology and UVs">Inspect Active Mesh</button>
+            </div>
+            <textarea id="cmdInput" rows="2" placeholder="Ask RED AI or command a 3D task..."></textarea>
+            <div class="row-actions">
+              <button class="btn-neon-red" id="btnExecuteCmd">Send to AI</button>
+              <button class="btn-neon-blue" id="btnQuickText3D">Quick 3D</button>
+              <button class="btn-outline" id="btnAnalyzeCmd">Analyze Plan</button>
+            </div>
+            <details>
+              <summary class="muted" style="cursor:pointer;">Raw Plan &amp; Result JSON</summary>
+              <pre class="code-box" id="cmdPlanBox" style="margin-top:8px;">Awaiting instruction...</pre>
+            </details>
           </div>
 
           <div class="card glow-blue">

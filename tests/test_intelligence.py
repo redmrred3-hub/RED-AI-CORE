@@ -34,3 +34,29 @@ def test_dimension_extraction(isolated_core):
     plan = isolated_core.understanding.analyze("Create a wooden table 2m x 100cm x 75cm")
     dims = plan["parameters"]["dimensions"]
     assert dims == {"width_m": 2.0, "depth_m": 1.0, "height_m": 0.75}
+    assert plan["subject"] == "wooden table"
+    assert "studio 3D product render" in plan["enhanced_prompt"]
+
+
+def test_conversational_assistant_advisory_inspect_and_compound_chain(isolated_core):
+    advice = isolated_core.execute_command("How should I optimize polycount for Unreal Engine?")
+    assert advice["plan"]["task_type"] == "assistant_advice"
+    assert "generation" not in advice
+    assert "Unreal Engine 5.8" in advice["assistant_reply"]
+    assert len(advice["suggestions"]) >= 2
+
+    # Compound multi-stage command: generate vehicle + apply PBR material + prepare UE 5.8 export
+    compound = isolated_core.execute_command(
+        "Create a futuristic military vehicle with red armor material and prepare for Unreal Engine",
+        allow_procedural_fallback=True,
+    )
+    assert compound["plan"]["task_type"] == "text_to_3d"
+    assert Path(compound["generation"]["glb_path"]).is_file()
+    assert Path(compound["texture"]["glb_path"]).is_file()
+    assert Path(compound["unreal_export"]["exports"]["glb"]).is_file()
+    assert len(isolated_core.understanding.context.gradio_chat_messages()) >= 4
+
+    # Active mesh inspection via natural language
+    insp = isolated_core.execute_command("Inspect active mesh topology and UVs")
+    assert insp["plan"]["task_type"] == "inspect_asset"
+    assert insp["inspection"]["geometry"]["has_uvs"] is True

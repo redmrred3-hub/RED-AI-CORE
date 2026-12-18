@@ -188,10 +188,41 @@ def test_pbr_material_generation_and_gltf_packing(isolated_core, tmp_path: Path)
 
     from engines.texture.pbr_generator import generate_pbr_texture_maps
 
-    for extra_preset in ("oak_wood", "carbon_fiber", "cyber_neon_metal"):
+    for extra_preset in ("oak_wood", "carbon_fiber", "cyber_neon_metal", "gold_brass", "titanium_scifi"):
         sub_dir = tmp_path / f"pbr_{extra_preset}"
         sub_dir.mkdir()
         extra = generate_pbr_texture_maps(extra_preset, sub_dir, resolution=128)
         assert Path(extra["maps"]["albedo"]).is_file()
         assert Path(extra["maps"]["orm"]).is_file()
         assert Path(extra["maps"]["normal"]).is_file()
+
+    # Prompt-driven red tint modulation shifts red channel above blue/green
+    red_dir = tmp_path / "pbr_red_tint"
+    red_dir.mkdir()
+    red_maps = generate_pbr_texture_maps("titanium_scifi", red_dir, resolution=128, prompt="red glossy titanium armor")
+    red_arr = np.asarray(Image.open(red_maps["maps"]["albedo"]), dtype=np.float32)
+    assert float(red_arr[..., 0].mean()) > float(red_arr[..., 2].mean()) + 20.0
+
+
+def test_studio_background_matte_and_expanded_procedural_archetypes():
+    from engines.image_to_3d.hunyuan_adapter import _center_and_pad_square, _extract_studio_matte
+    from engines.text_to_3d.pipeline import build_procedural_mesh
+
+    arr = np.full((128, 128, 3), 248, dtype=np.uint8)
+    arr[32:96, 36:92] = (50, 75, 110)
+    matted = _extract_studio_matte(Image.fromarray(arr, mode="RGB"))
+    m_arr = np.asarray(matted)
+    assert int(m_arr[2, 2, 3]) < 16
+    assert int(m_arr[64, 64, 3]) > 220
+
+    squared = _center_and_pad_square(matted, margin_ratio=0.12)
+    assert squared.size[0] == squared.size[1]
+
+    for archetype, prompt in [
+        ("weapon", "medieval sword"),
+        ("character_mech", "sci-fi bipedal mech robot"),
+        ("nature", "stylized pine tree"),
+        ("prop", "industrial metal barrel"),
+    ]:
+        mesh = build_procedural_mesh(prompt=prompt, archetype=archetype)
+        assert len(mesh.vertices) > 16 and len(mesh.faces) > 16

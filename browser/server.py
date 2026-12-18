@@ -26,13 +26,24 @@ class UnderstandRequest(BaseModel):
     mesh_path: Optional[str] = None
 
 
+class AssistantChatRequest(BaseModel):
+    prompt: str = ""
+    image_path: Optional[str] = None
+    mesh_path: Optional[str] = None
+    allow_procedural_fallback: bool = True
+    execute_blender: bool = False
+    confirm_destructive: bool = False
+
+
 class TextTo3DRequest(BaseModel):
     prompt: str
     style: Optional[str] = None
-    steps: Optional[int] = 30
+    steps: Optional[int] = 25
     octree_resolution: Optional[int] = 256
     seed: Optional[int] = 1234
     allow_procedural_fallback: bool = True
+    project_colors: bool = True
+    enhance_prompt: bool = True
     export_formats: List[str] = Field(default_factory=lambda: ["glb", "obj"])
     async_mode: bool = False
 
@@ -106,6 +117,35 @@ def create_app(core_instance=None) -> FastAPI:
     def api_understand(req: UnderstandRequest):
         return core.understanding.analyze(prompt=req.prompt, image_path=req.image_path, mesh_path=req.mesh_path)
 
+    @app.post("/api/assistant/chat")
+    def api_assistant_chat(req: AssistantChatRequest):
+        try:
+            res = core.execute_command(
+                prompt=req.prompt,
+                image_path=req.image_path,
+                mesh_path=req.mesh_path,
+                allow_procedural_fallback=req.allow_procedural_fallback,
+                execute_blender=req.execute_blender,
+                confirm_destructive=req.confirm_destructive,
+            )
+            res["chat_history"] = core.understanding.context.gradio_chat_messages()
+            res["active_mesh_path"] = core.understanding.context.active_mesh_path
+            return res
+        except RedAIError as exc:
+            raise HTTPException(status_code=400, detail={"error": str(exc), "code": exc.code})
+
+    @app.get("/api/assistant/history")
+    def api_assistant_history():
+        return {
+            "messages": core.understanding.context.gradio_chat_messages(),
+            "active_mesh_path": core.understanding.context.active_mesh_path,
+        }
+
+    @app.post("/api/assistant/clear")
+    def api_assistant_clear():
+        core.understanding.context.clear_chat()
+        return {"cleared": True, "messages": []}
+
     @app.post("/api/generate/text")
     def api_generate_text(req: TextTo3DRequest):
         try:
@@ -121,6 +161,8 @@ def create_app(core_instance=None) -> FastAPI:
                     seed=req.seed,
                     export_formats=req.export_formats,
                     allow_procedural_fallback=req.allow_procedural_fallback,
+                    project_colors=req.project_colors,
+                    enhance_prompt=req.enhance_prompt,
                 )
                 return {"queued": True, "task": rec.to_dict()}
             return core.text_to_3d.generate(
@@ -131,6 +173,8 @@ def create_app(core_instance=None) -> FastAPI:
                 seed=req.seed,
                 export_formats=req.export_formats,
                 allow_procedural_fallback=req.allow_procedural_fallback,
+                project_colors=req.project_colors,
+                enhance_prompt=req.enhance_prompt,
             )
         except RedAIError as exc:
             raise HTTPException(status_code=400, detail={"error": str(exc), "code": exc.code})

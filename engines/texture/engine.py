@@ -165,7 +165,7 @@ class MaterialTextureEngine:
         chosen_preset = resolve_preset_name(prompt=prompt, explicit_preset=preset)
         tex_res = int(resolution or self.core.config.get("materials.default_texture_resolution", 512))
         tex_dir = out_glb.parent / f"{out_glb.stem}_textures"
-        generated_maps = generate_pbr_texture_maps(chosen_preset, tex_dir, resolution=tex_res)
+        generated_maps = generate_pbr_texture_maps(chosen_preset, tex_dir, resolution=tex_res, prompt=prompt)
 
         final_glb = pack_pbr_glb(
             mesh=mesh,

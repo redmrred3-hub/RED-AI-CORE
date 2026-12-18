@@ -62,6 +62,13 @@ class BlenderIntelligence:
             )
             operations.append({"action": "assign_material", "params": {"object_name": "Wooden_Table", "material_name": "M_Oak_Wood"}})
             operations.append({"action": "unwrap_uvs", "params": {"object_name": "Wooden_Table", "mode": "smart_project"}})
+            obj_name = "Wooden_Table"
+        elif any(p in lower for p in ("barrel", "crate", "pillar", "pedestal", "archway")):
+            prop_type = next(p for p in ("barrel", "crate", "pillar", "pedestal", "archway") if p in lower)
+            prop_name = f"RED_AI_{prop_type.capitalize()}"
+            operations.append({"action": "build_procedural_prop", "params": {"prop_type": prop_type, "name": prop_name, "scale": 1.0}})
+            operations.append({"action": "unwrap_uvs", "params": {"object_name": prop_name, "mode": "smart_project"}})
+            obj_name = prop_name
         else:
             for prim in ("cube", "sphere", "cylinder", "cone", "plane", "torus", "monkey"):
                 if re.search(rf"\b{prim}\b", lower):
@@ -73,6 +80,22 @@ class BlenderIntelligence:
                     )
                     obj_name = f"RED_AI_{prim.capitalize()}"
                     break
+
+        # Transform commands (scale / rotate)
+        scale_match = re.search(r"\bscale\s+(?:by\s+)?(\d+(?:\.\d+)?)\s*x?\b", lower)
+        rot_match = re.search(r"\brotate\s+(?:by\s+)?(-?\d+(?:\.\d+)?)\s*(?:deg|degrees)?\b", lower)
+        if scale_match or rot_match:
+            t_params: Dict[str, Any] = {"object_name": obj_name}
+            if scale_match:
+                s_val = max(0.05, min(100.0, float(scale_match.group(1))))
+                t_params["scale"] = [s_val, s_val, s_val]
+            if rot_match:
+                t_params["rotation_deg"] = [0.0, 0.0, float(rot_match.group(1))]
+            operations.append({"action": "transform_object", "params": t_params})
+
+        # Organize scene / collections
+        if any(k in lower for k in ("organize", "collection", "apply transform")):
+            operations.append({"action": "organize_scene", "params": {"collection": "RED_AI_Assets"}})
 
         # Camera & Lighting
         if "camera" in lower:

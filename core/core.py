@@ -160,6 +160,23 @@ class RedAICore:
         }
         return report
 
+    def _inspect_mesh_bundle(self, mesh_path: Optional[str]) -> Dict[str, Any]:
+        if not mesh_path or not Path(mesh_path).is_file():
+            return {"mesh_path": mesh_path, "geometry": None, "ue_readiness": "No mesh loaded"}
+        stats = self.geometry.inspect(mesh_path)
+        extents = stats.get("extents_m") or [0.0, 0.0, 0.0]
+        max_dim = max(extents) if extents else 0.0
+        ue_notes = []
+        if not stats.get("has_uvs"):
+            ue_notes.append("Missing UVs (run Repair & Unwrap UVs)")
+        if max_dim < 0.05:
+            ue_notes.append("Small scale (<5cm) — enable 100x cm scaling for UE 5.8")
+        if stats.get("triangles", 0) > int(self.config.get("unreal.max_recommended_triangles", 250000)):
+            ue_notes.append("Exceeds 250k budget — enable Nanite or decimate")
+        if not ue_notes:
+            ue_notes.append("Ready for Blender 5.1 / Unreal Engine 5.8 export (100x scale recommended)")
+        return {"mesh_path": str(mesh_path), "geometry": stats, "ue_readiness": "; ".join(ue_notes)}
+
     def execute_command(
         self,
         prompt: str = "",
@@ -169,44 +186,59 @@ class RedAICore:
         execute_blender: bool = False,
         confirm_destructive: bool = False,
     ) -> Dict[str, Any]:
-        """High-level entry point routing natural-language / multimodal requests across stages."""
+        """High-level co-pilot entry point routing requests and chaining multi-stage 3D workflows."""
         plan = self.understanding.analyze(prompt=prompt, image_path=image_path, mesh_path=mesh_path)
         self.logs.record_event("intelligence", "plan", "ok", {"task_type": plan["task_type"], "model": plan["selected_model"]})
 
         task_type = plan["task_type"]
+        secondary = list(plan.get("secondary_tasks") or [])
+        params = plan.get("parameters") or {}
         resolved_image = plan["resolved_inputs"].get("image_path")
         resolved_mesh = plan["resolved_inputs"].get("mesh_path")
         result: Dict[str, Any] = {"plan": plan}
+        current_mesh = resolved_mesh
 
         if task_type == "image_to_3d" and resolved_image:
             gen = self.image_to_3d.generate(
                 image_path=resolved_image,
-                steps=plan["parameters"].get("steps", 30),
-                guidance=plan["parameters"].get("guidance", 5.0),
-                octree_resolution=plan["parameters"].get("octree_resolution", 256),
+                steps=params.get("steps", 25),
+                guidance=params.get("guidance", 5.0),
+                octree_resolution=params.get("octree_resolution", 256),
             )
             result["generation"] = gen
+            current_mesh = gen.get("glb_path") or gen.get("mesh_path")
         elif task_type == "text_to_3d":
             gen = self.text_to_3d.generate(
                 prompt=prompt,
-                style=plan["parameters"].get("style"),
-                dimensions=plan["parameters"].get("dimensions"),
+                style=params.get("style"),
+                dimensions=params.get("dimensions"),
+                steps=params.get("steps"),
+                octree_resolution=params.get("octree_resolution"),
                 allow_procedural_fallback=allow_procedural_fallback,
             )
             result["generation"] = gen
+            current_mesh = gen.get("glb_path") or gen.get("mesh_path")
         elif task_type == "geometry_process" and resolved_mesh:
-            proc = self.geometry.process(mesh_path=resolved_mesh, optimize=True)
+            wants_opt = bool(params.get("wants_optimization") or params.get("target_faces"))
+            proc = self.geometry.process(
+                mesh_path=resolved_mesh,
+                optimize=wants_opt if wants_opt else True,
+                target_faces=params.get("target_faces"),
+            )
             result["geometry"] = proc
+            current_mesh = proc.get("mesh_path")
         elif task_type == "material_texture" and resolved_mesh:
             tex = self.texture.apply_material(
                 mesh_path=resolved_mesh,
                 prompt=prompt,
-                preset=plan["parameters"].get("material_preset"),
+                preset=params.get("material_preset"),
                 image_path=resolved_image,
+                resolution=params.get("texture_resolution"),
             )
             result["texture"] = tex
+            current_mesh = tex.get("glb_path") or tex.get("mesh_path")
         elif task_type == "blender_operation":
-            ops = self.blender_intelligence.translate(prompt=prompt, asset_path=resolved_mesh)
+            ops = self.blender_intelligence.translate(prompt=prompt, asset_path=resolved_mesh, confirm_destructive=confirm_destructive)
             result["blender_plan"] = ops
             if execute_blender:
                 result["blender_execution"] = self.blender_controller.execute_batch(
@@ -214,9 +246,54 @@ class RedAICore:
                     confirm_destructive=confirm_destructive,
                 )
         elif task_type == "unreal_export" and resolved_mesh:
-            result["unreal_export"] = self.unreal_exporter.prepare_asset(mesh_path=resolved_mesh, asset_name=plan["parameters"].get("asset_name"))
+            result["unreal_export"] = self.unreal_exporter.prepare_asset(
+                mesh_path=resolved_mesh,
+                asset_name=params.get("asset_name"),
+            )
+        elif task_type == "inspect_asset":
+            result["inspection"] = self._inspect_mesh_bundle(resolved_mesh)
+        elif task_type == "assistant_advice":
+            result["advisory"] = True
         else:
-            result["note"] = "Analyzed request; provide required input asset (image/mesh) or enable execution."
+            result["note"] = "Analyzed request; provide a prompt description, upload an image, or generate a base mesh first."
+
+        # Chain secondary stages requested in compound instructions (e.g. create -> apply material -> export Unreal)
+        for sec in secondary:
+            if not current_mesh or not Path(str(current_mesh)).is_file():
+                break
+            if sec == "geometry_process" and "geometry" not in result:
+                proc = self.geometry.process(
+                    mesh_path=current_mesh,
+                    optimize=bool(params.get("wants_optimization") or params.get("target_faces")),
+                    target_faces=params.get("target_faces"),
+                )
+                result["geometry"] = proc
+                current_mesh = proc.get("mesh_path")
+            elif sec == "material_texture" and "texture" not in result:
+                tex = self.texture.apply_material(
+                    mesh_path=current_mesh,
+                    prompt=prompt,
+                    preset=params.get("material_preset"),
+                    resolution=params.get("texture_resolution"),
+                )
+                result["texture"] = tex
+                current_mesh = tex.get("glb_path") or tex.get("mesh_path")
+            elif sec == "unreal_export" and "unreal_export" not in result:
+                ue = self.unreal_exporter.prepare_asset(
+                    mesh_path=current_mesh,
+                    asset_name=params.get("asset_name"),
+                )
+                result["unreal_export"] = ue
+
+        if current_mesh and Path(str(current_mesh)).is_file():
+            self.understanding.context.active_mesh_path = str(current_mesh)
+
+        assist = self.understanding.assistant.respond(prompt=prompt, plan=plan, result=result)
+        result["assistant_reply"] = assist["reply"]
+        result["suggestions"] = assist["suggestions"]
+        if (prompt or "").strip():
+            self.understanding.context.append_chat("user", prompt.strip(), {"task_type": task_type})
+            self.understanding.context.append_chat("assistant", assist["reply"], {"mesh_path": current_mesh})
 
         self.storage.save_checkpoint("last_command", result)
         return result

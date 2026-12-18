@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
+from intelligence.prompt_enhancer import enhance_3d_prompt, extract_subject, recommend_generation_profile
+
 
 _STYLE_KEYWORDS = [
     "futuristic",
@@ -24,28 +26,35 @@ _STYLE_KEYWORDS = [
 ]
 
 _ARCHETYPES = {
-    "vehicle": ("vehicle", "tank", "car", "truck", "rover", "apc", "mech", "ship", "aircraft", "drone"),
-    "building": ("building", "house", "bunker", "warehouse", "tower", "factory", "ruin", "structure"),
-    "furniture": ("table", "chair", "desk", "bench", "cabinet", "shelf", "crate"),
-    "weapon": ("rifle", "sword", "cannon", "turret", "blade", "shield"),
-    "primitive": ("cube", "box", "sphere", "cylinder", "cone", "plane", "torus"),
-    "prop": ("barrel", "container", "crate", "helmet", "robot", "console", "generator"),
+    "vehicle": ("vehicle", "tank", "car", "truck", "rover", "apc", "ship", "aircraft", "drone"),
+    "building": ("building", "house", "bunker", "warehouse", "tower", "factory", "ruin", "structure", "bridge"),
+    "furniture": ("table", "chair", "desk", "bench", "cabinet", "shelf"),
+    "weapon": ("rifle", "sword", "cannon", "turret", "blade", "shield", "axe", "pistol"),
+    "character_mech": ("mech", "robot", "android", "cyborg", "bot", "character", "knight", "soldier"),
+    "nature": ("tree", "rock", "boulder", "crystal", "pine", "stone"),
+    "primitive": ("cube", "box", "sphere", "cylinder", "cone", "plane", "torus", "monkey"),
+    "prop": ("barrel", "container", "crate", "helmet", "console", "generator", "lantern", "chest"),
 }
 
 _MATERIAL_PRESETS = {
     "military_armor": ("military", "armor", "armored", "tank", "olive", "camo", "kevlar"),
-    "weathered_concrete": ("abandoned", "concrete", "ruin", "building", "brick", "wall", "bunker"),
+    "weathered_concrete": ("abandoned", "concrete", "ruin", "building", "brick", "wall", "bunker", "stone"),
     "oak_wood": ("wood", "wooden", "oak", "timber", "plank", "table", "chair"),
-    "brushed_steel": ("steel", "metal", "iron", "chrome", "metallic", "futuristic", "mech"),
+    "gold_brass": ("gold", "golden", "brass", "bronze", "copper", "gilded"),
+    "titanium_scifi": ("titanium", "aerospace", "alloy", "spaceship", "hull"),
+    "brushed_steel": ("steel", "metal", "iron", "chrome", "metallic", "futuristic", "sword"),
     "carbon_fiber": ("carbon", "cyberpunk", "sci-fi", "drone", "stealth"),
     "rusted_iron": ("rust", "rusted", "corroded", "scrap"),
     "matte_plastic": ("plastic", "polymer", "matte"),
+    "cyber_neon_metal": ("neon", "glow", "emissive", "cyber"),
 }
 
 _DIM_RE = re.compile(
     r"(\d+(?:\.\d+)?)\s*(m|cm|mm|ft)?\s*[x×by]+\s*(\d+(?:\.\d+)?)\s*(m|cm|mm|ft)?(?:\s*[x×by]+\s*(\d+(?:\.\d+)?)\s*(m|cm|mm|ft)?)?",
     re.IGNORECASE,
 )
+_FACES_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*(k)?\s*(?:faces|tris|triangles|polys|polygons)\b", re.IGNORECASE)
+_TEX_RES_RE = re.compile(r"\b(256|512|1024|2048)\s*(?:px|resolution)?\b", re.IGNORECASE)
 
 
 def _to_meters(value: str, unit: Optional[str]) -> float:
@@ -94,14 +103,43 @@ def extract_parameters(prompt: str = "") -> Dict[str, Any]:
         dimensions = dims
 
     # Quality / resolution tuning from natural language
-    steps = 30
+    steps = 25
     octree_resolution = 256
     if any(k in lower for k in ("high detail", "more detailed", "detailed", "ultra", "realistic")):
-        steps = 40
+        steps = 35
         octree_resolution = 320
     elif any(k in lower for k in ("fast", "draft", "quick", "preview", "low poly")):
         steps = 20
         octree_resolution = 192
+
+    target_faces = None
+    f_match = _FACES_RE.search(text)
+    if f_match:
+        val = float(f_match.group(1))
+        if f_match.group(2):
+            val *= 1000.0
+        target_faces = max(500, min(250000, int(round(val))))
+
+    tex_match = _TEX_RES_RE.search(text)
+    texture_resolution = int(tex_match.group(1)) if tex_match else 1024
+
+    subject = extract_subject(text)
+    resolved_preset = material_preset or "brushed_steel"
+    style_str = ", ".join(styles) if styles else "neutral"
+    enhanced_prompt = enhance_3d_prompt(
+        prompt=text,
+        style=style_str,
+        archetype=archetype,
+        material_preset=resolved_preset,
+    )
+    wants_detail = any(k in lower for k in ("more detailed", "higher detail", "subdivide", "add detail"))
+    wants_opt = any(k in lower for k in ("optimize", "optimise", "decimate", "low poly", "reduce"))
+    profile = recommend_generation_profile(
+        archetype=archetype,
+        prompt=text,
+        wants_more_detail=wants_detail,
+        wants_optimization=wants_opt,
+    )
 
     # Clean asset name suggestion
     words = [re.sub(r"[^a-zA-Z0-9]", "", w) for w in text.split()]
@@ -110,16 +148,21 @@ def extract_parameters(prompt: str = "") -> Dict[str, Any]:
     asset_name = "_".join(filtered[:4]) or "RED_AI_Asset"
 
     return {
+        "subject": subject,
+        "enhanced_prompt": enhanced_prompt,
         "styles": styles,
-        "style": ", ".join(styles) if styles else "neutral",
+        "style": style_str,
         "archetype": archetype,
-        "material_preset": material_preset or "brushed_steel",
+        "material_preset": resolved_preset,
         "dimensions": dimensions,
         "steps": steps,
         "guidance": 5.0,
         "octree_resolution": octree_resolution,
+        "target_faces": target_faces,
+        "texture_resolution": texture_resolution,
+        "recommended_profile": profile,
         "asset_name": asset_name,
-        "wants_more_detail": any(k in lower for k in ("more detailed", "higher detail", "subdivide", "add detail")),
-        "wants_optimization": any(k in lower for k in ("optimize", "optimise", "decimate", "low poly", "reduce")),
+        "wants_more_detail": wants_detail,
+        "wants_optimization": wants_opt,
         "wants_unreal": "unreal" in lower or "ue5" in lower or "fbx" in lower,
     }

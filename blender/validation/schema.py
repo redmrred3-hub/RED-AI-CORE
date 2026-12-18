@@ -8,6 +8,7 @@ from core.exceptions import SecurityError, ValidationError
 
 
 ALLOWED_PRIMITIVES: Set[str] = {"cube", "sphere", "cylinder", "cone", "plane", "torus", "monkey"}
+ALLOWED_PROP_TYPES: Set[str] = {"barrel", "crate", "pillar", "pedestal", "archway"}
 ALLOWED_MODIFIERS: Set[str] = {"subdivide", "bevel", "decimate", "smooth", "solidify", "remesh", "shade_smooth"}
 ALLOWED_UV_MODES: Set[str] = {"smart_project", "cube_project", "lightmap_pack"}
 ALLOWED_LIGHT_MODES: Set[str] = {"studio_3point", "sun_sky", "cyber_neon", "area"}
@@ -19,6 +20,7 @@ ACTION_SPECS: Dict[str, Dict[str, Any]] = {
     "inspect_scene": {"destructive": False, "description": "Return objects, poly counts, materials, lights, and cameras."},
     "create_primitive": {"destructive": False, "description": "Create a Blender primitive mesh."},
     "build_wooden_table": {"destructive": False, "description": "Build a multi-part procedural wooden table in Blender."},
+    "build_procedural_prop": {"destructive": False, "description": "Build a multi-part barrel, crate, pillar, pedestal, or archway in Blender."},
     "import_asset": {"destructive": False, "description": "Import a validated 3D asset file into the Blender scene."},
     "transform_object": {"destructive": False, "description": "Translate, rotate, or scale a named or active object."},
     "modify_geometry": {"destructive": False, "description": "Apply safe geometry modifiers (subdivide, bevel, decimate, etc.)."},
@@ -77,6 +79,16 @@ def validate_blender_operation(
         if not (0.001 <= size <= 1000.0):
             raise ValidationError("Primitive size must be between 0.001 and 1000.0 meters.", code="INVALID_PARAM")
         params["size"] = size
+
+    elif action == "build_procedural_prop":
+        prop_type = str(params.get("prop_type", "crate")).lower()
+        if prop_type not in ALLOWED_PROP_TYPES:
+            raise ValidationError(f"Unsupported procedural prop '{prop_type}'.", code="INVALID_PROP")
+        params["prop_type"] = prop_type
+        scale = float(params.get("scale", 1.0))
+        if not (0.05 <= scale <= 100.0):
+            raise ValidationError("Prop scale must be between 0.05 and 100.0.", code="INVALID_PARAM")
+        params["scale"] = scale
 
     elif action == "modify_geometry":
         mod = str(params.get("operation", "subdivide")).lower()

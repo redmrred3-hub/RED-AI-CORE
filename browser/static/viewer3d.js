@@ -111,17 +111,17 @@ class RedAIViewport {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, w, h);
 
-    // Subtle cyberpunk horizon grid
-    ctx.strokeStyle = "rgba(0, 210, 255, 0.10)";
+    // Minimalist Zinc-950 studio grid
+    ctx.strokeStyle = "rgba(161, 161, 170, 0.10)";
     ctx.lineWidth = 1;
     for (let gx = 0; gx < w; gx += 36) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke(); }
     for (let gy = 0; gy < h; gy += 36) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke(); }
 
     if (!this.positions || !this.indices) {
-      ctx.fillStyle = "#8b9bb8";
-      ctx.font = "14px Segoe UI, sans-serif";
+      ctx.fillStyle = "#71717a";
+      ctx.font = "13px Inter, Segoe UI, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("RED AI 3D VIEWPORT — Generate or select a GLB model to inspect", w / 2, h / 2);
+      ctx.fillText("RED AI 3D Viewport — Generate or select a GLB model", w / 2, h / 2);
       return;
     }
 
@@ -168,16 +168,14 @@ class RedAIViewport {
       ctx.closePath();
 
       if (this.wireframe) {
-        ctx.strokeStyle = "rgba(0, 210, 255, 0.7)";
+        ctx.strokeStyle = "rgba(228, 228, 231, 0.62)";
         ctx.stroke();
       } else {
-        const shade = Math.max(0.25, Math.min(1.0, 0.45 + (-cross / (scale * scale * this.radius * 0.4))));
-        const r = Math.round(65 + 140 * shade);
-        const g = Math.round(45 + 90 * shade);
-        const bl = Math.round(80 + 135 * shade);
-        ctx.fillStyle = `rgb(${r},${g},${bl})`;
+        const shade = Math.max(0.22, Math.min(1.0, 0.42 + (-cross / (scale * scale * this.radius * 0.4))));
+        const base = Math.round(54 + 168 * shade);
+        ctx.fillStyle = `rgb(${base},${base},${Math.min(255, base + 4)})`;
         ctx.fill();
-        ctx.strokeStyle = "rgba(255, 30, 66, 0.16)";
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
         ctx.stroke();
       }
     }

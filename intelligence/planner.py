@@ -4,9 +4,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from intelligence.assistant import RedAIAssistant
 from intelligence.classifier import classify_intent
 from intelligence.context_manager import SessionContext
 from intelligence.extractor import extract_parameters
+from intelligence.prompt_enhancer import workflow_suggestions
 
 
 class UnderstandingEngine:
@@ -15,6 +17,7 @@ class UnderstandingEngine:
     def __init__(self, core: Any):
         self.core = core
         self.context = SessionContext()
+        self.assistant = RedAIAssistant(core)
 
     def select_model(self, task_type: str, gpu_status: Dict[str, Any]) -> Dict[str, Any]:
         cuda_ok = bool(gpu_status.get("cuda_available"))
@@ -89,18 +92,28 @@ class UnderstandingEngine:
         image_path: Optional[str] = None,
         mesh_path: Optional[str] = None,
     ) -> Dict[str, Any]:
-        resolved_image = image_path or (self.context.active_image_path if "image" in (prompt or "").lower() else None)
-        resolved_mesh = mesh_path or (
-            self.context.active_mesh_path
-            if any(ref in (prompt or "").lower() for ref in ("this object", "this model", "this mesh", "this asset", "it"))
-            else None
+        lower = (prompt or "").lower()
+        resolved_image = image_path or (self.context.active_image_path if "image" in lower else None)
+        explicit_ref = any(
+            ref in lower
+            for ref in ("this object", "this model", "this mesh", "this asset", "active mesh", "current mesh", "it")
         )
-
+        # First pass intent with explicit or cached mesh signal
+        resolved_mesh = mesh_path or (self.context.active_mesh_path if explicit_ref else None)
         intent = classify_intent(
             prompt=prompt,
             has_image=bool(resolved_image),
-            has_mesh=bool(resolved_mesh),
+            has_mesh=bool(resolved_mesh or self.context.active_mesh_path),
         )
+        if not resolved_mesh and intent.primary_task in {
+            "geometry_process",
+            "material_texture",
+            "unreal_export",
+            "inspect_asset",
+            "assistant_advice",
+        }:
+            resolved_mesh = self.context.active_mesh_path
+
         params = extract_parameters(prompt)
         gpu_status = self.core.hardware.gpu_status()
         model_choice = self.select_model(intent.primary_task, gpu_status)
@@ -110,13 +123,15 @@ class UnderstandingEngine:
             steps.append({"stage": sec, "status": "planned"})
 
         warnings: List[str] = []
-        if intent.primary_task in {"geometry_process", "material_texture", "unreal_export"} and not resolved_mesh:
+        if intent.primary_task in {"geometry_process", "material_texture", "unreal_export", "inspect_asset"} and not resolved_mesh:
             warnings.append(
                 f"Task '{intent.primary_task}' operates on an existing 3D mesh, but no active mesh path was provided or cached in session."
             )
 
         plan = {
             "prompt": prompt,
+            "subject": params["subject"],
+            "enhanced_prompt": params["enhanced_prompt"],
             "task_type": intent.primary_task,
             "confidence": intent.confidence,
             "secondary_tasks": intent.secondary_tasks,
@@ -129,8 +144,14 @@ class UnderstandingEngine:
             "selected_model": model_choice["selected_model"],
             "model_details": model_choice,
             "execution_plan": steps,
+            "suggestions": workflow_suggestions(
+                active_mesh_path=resolved_mesh,
+                last_task_type=intent.primary_task,
+                has_material=bool(self.context.active_preset),
+            ),
             "warnings": warnings,
         }
+        self.context.last_plan = plan
         self.context.record_turn(prompt=prompt, task_type=intent.primary_task)
         return plan
 

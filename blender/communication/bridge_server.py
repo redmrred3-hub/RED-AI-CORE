@@ -22,6 +22,7 @@ ALLOWED_ACTIONS = {
     "inspect_scene",
     "create_primitive",
     "build_wooden_table",
+    "build_procedural_prop",
     "import_asset",
     "transform_object",
     "modify_geometry",
@@ -160,6 +161,72 @@ def execute_bpy_action(action: str, params: Dict[str, Any], confirmed: bool = Fa
         table = bpy.context.active_object
         table.name = name
         return {"ok": True, "object_name": table.name, "polygons": len(table.data.polygons)}
+
+    if action == "build_procedural_prop":
+        prop_type = str(params.get("prop_type", "crate")).lower()
+        name = str(params.get("name", f"RED_AI_{prop_type.capitalize()}"))
+        sc = float(params.get("scale", 1.0))
+        created = []
+        if prop_type == "barrel":
+            bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=0.45 * sc, depth=1.1 * sc, location=(0.0, 0.0, 0.55 * sc))
+            created.append(bpy.context.active_object)
+            for zoff in (0.14, 0.55, 0.96):
+                bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=0.475 * sc, depth=0.055 * sc, location=(0.0, 0.0, zoff * sc))
+                created.append(bpy.context.active_object)
+        elif prop_type == "pillar":
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.0, 0.2 * sc))
+            base = bpy.context.active_object
+            base.scale = (0.95 * sc, 0.95 * sc, 0.4 * sc)
+            bpy.ops.object.transform_apply(scale=True)
+            created.append(base)
+            bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.34 * sc, depth=3.0 * sc, location=(0.0, 0.0, 1.9 * sc))
+            created.append(bpy.context.active_object)
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.0, 3.55 * sc))
+            cap = bpy.context.active_object
+            cap.scale = (1.0 * sc, 1.0 * sc, 0.3 * sc)
+            bpy.ops.object.transform_apply(scale=True)
+            created.append(cap)
+        elif prop_type == "pedestal":
+            bpy.ops.mesh.primitive_cylinder_add(vertices=8, radius=0.65 * sc, depth=0.18 * sc, location=(0.0, 0.0, 0.09 * sc))
+            created.append(bpy.context.active_object)
+            bpy.ops.mesh.primitive_cylinder_add(vertices=8, radius=0.42 * sc, depth=0.85 * sc, location=(0.0, 0.0, 0.60 * sc))
+            created.append(bpy.context.active_object)
+            bpy.ops.mesh.primitive_cylinder_add(vertices=8, radius=0.58 * sc, depth=0.14 * sc, location=(0.0, 0.0, 1.09 * sc))
+            created.append(bpy.context.active_object)
+        elif prop_type == "archway":
+            for sx in (-1.05 * sc, 1.05 * sc):
+                bpy.ops.mesh.primitive_cube_add(size=1.0, location=(sx, 0.0, 1.35 * sc))
+                post = bpy.context.active_object
+                post.scale = (0.45 * sc, 0.55 * sc, 2.7 * sc)
+                bpy.ops.object.transform_apply(scale=True)
+                created.append(post)
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.0, 2.9 * sc))
+            lintel = bpy.context.active_object
+            lintel.scale = (2.8 * sc, 0.65 * sc, 0.42 * sc)
+            bpy.ops.object.transform_apply(scale=True)
+            created.append(lintel)
+        else:
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.0, 0.5 * sc))
+            box = bpy.context.active_object
+            box.scale = (1.0 * sc, 1.0 * sc, 1.0 * sc)
+            bpy.ops.object.transform_apply(scale=True)
+            created.append(box)
+            for rim_z in (0.12 * sc, 0.88 * sc):
+                bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.0, rim_z))
+                rim = bpy.context.active_object
+                rim.scale = (1.06 * sc, 1.06 * sc, 0.10 * sc)
+                bpy.ops.object.transform_apply(scale=True)
+                created.append(rim)
+
+        bpy.ops.object.select_all(action="DESELECT")
+        for o in created:
+            o.select_set(True)
+        bpy.context.view_layer.objects.active = created[0]
+        if len(created) > 1:
+            bpy.ops.object.join()
+        prop_obj = bpy.context.active_object
+        prop_obj.name = name
+        return {"ok": True, "object_name": prop_obj.name, "prop_type": prop_type, "polygons": len(prop_obj.data.polygons)}
 
     if action == "import_asset":
         filepath = Path(str(params["filepath"]))

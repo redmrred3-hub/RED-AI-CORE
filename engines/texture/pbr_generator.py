@@ -30,10 +30,31 @@ MATERIAL_PRESETS: Dict[str, PBRMaterialPreset] = {
     "weathered_concrete": PBRMaterialPreset("weathered_concrete", (138, 136, 130), (88, 86, 80), (62, 60, 56), 0.90, 0.0, "concrete", 3.0),
     "oak_wood": PBRMaterialPreset("oak_wood", (152, 98, 52), (96, 56, 28), (64, 36, 18), 0.58, 0.0, "wood", 1.9),
     "brushed_steel": PBRMaterialPreset("brushed_steel", (186, 192, 200), (144, 152, 162), (220, 226, 232), 0.26, 0.95, "brushed", 1.4),
+    "titanium_scifi": PBRMaterialPreset("titanium_scifi", (166, 174, 186), (104, 112, 126), (212, 220, 230), 0.30, 0.88, "armor", 1.8),
+    "gold_brass": PBRMaterialPreset("gold_brass", (212, 170, 74), (142, 106, 36), (242, 212, 128), 0.24, 0.96, "brushed", 1.3),
     "carbon_fiber": PBRMaterialPreset("carbon_fiber", (34, 38, 44), (16, 18, 22), (62, 68, 78), 0.30, 0.28, "carbon", 2.0),
     "rusted_iron": PBRMaterialPreset("rusted_iron", (142, 64, 36), (72, 54, 48), (162, 168, 174), 0.84, 0.50, "rusted", 3.2),
     "matte_plastic": PBRMaterialPreset("matte_plastic", (52, 56, 64), (38, 42, 48), (74, 80, 90), 0.64, 0.0, "stipple", 1.0),
     "cyber_neon_metal": PBRMaterialPreset("cyber_neon_metal", (22, 24, 30), (14, 16, 22), (225, 29, 72), 0.24, 0.90, "cyber_panel", 1.8),
+}
+
+_COLOR_TINTS: Dict[str, tuple[int, int, int]] = {
+    "red": (176, 42, 42),
+    "crimson": (158, 24, 44),
+    "blue": (46, 98, 178),
+    "cobalt": (36, 78, 164),
+    "cyan": (34, 168, 188),
+    "green": (58, 118, 66),
+    "olive": (74, 86, 56),
+    "yellow": (204, 168, 44),
+    "orange": (196, 98, 34),
+    "purple": (118, 54, 158),
+    "white": (222, 224, 228),
+    "silver": (198, 204, 212),
+    "black": (24, 26, 30),
+    "dark": (34, 36, 42),
+    "gold": (212, 170, 74),
+    "brass": (196, 152, 62),
 }
 
 
@@ -44,16 +65,65 @@ def resolve_preset_name(prompt: str = "", explicit_preset: Optional[str] = None)
     mapping = [
         ("military_armor", ("military", "armor", "tank", "camo", "olive", "vehicle")),
         ("weathered_concrete", ("concrete", "abandoned", "building", "brick", "stone", "bunker")),
-        ("oak_wood", ("wood", "wooden", "oak", "table", "timber", "plank")),
+        ("oak_wood", ("wood", "wooden", "oak", "table", "timber", "plank", "walnut")),
+        ("gold_brass", ("gold", "golden", "brass", "bronze", "copper")),
+        ("titanium_scifi", ("titanium", "aerospace", "alloy", "spaceship", "hull")),
         ("rusted_iron", ("rust", "rusted", "corroded", "scrap")),
         ("carbon_fiber", ("carbon", "stealth", "drone")),
-        ("cyber_neon_metal", ("neon", "cyberpunk", "red ai", "glow", "cyber")),
+        ("cyber_neon_metal", ("neon", "cyberpunk", "red ai", "glow", "cyber", "emissive")),
         ("matte_plastic", ("plastic", "polymer", "matte")),
     ]
     for preset_name, terms in mapping:
         if any(t in lower for t in terms):
             return preset_name
     return "brushed_steel"
+
+
+def modulate_preset(preset: PBRMaterialPreset, prompt: str = "") -> PBRMaterialPreset:
+    """Adapt PBR base/accent palette and surface roughness/metallicity from natural-language descriptors."""
+    lower = (prompt or "").lower()
+    if not lower:
+        return preset
+
+    base = np.array(preset.base_rgb, dtype=np.float32)
+    sec = np.array(preset.secondary_rgb, dtype=np.float32)
+    acc = np.array(preset.accent_rgb, dtype=np.float32)
+    rough = preset.roughness_base
+    metal = preset.metallic_base
+
+    for word, rgb in _COLOR_TINTS.items():
+        if word in lower.split() or f" {word} " in f" {lower} ":
+            tint = np.array(rgb, dtype=np.float32)
+            if preset.pattern == "cyber_panel":
+                # Keep dark chassis and tint emissive trim for cyber panels unless explicitly dark/white
+                if word not in {"black", "dark"}:
+                    acc = tint
+            else:
+                blend = 0.72 if word not in {"dark", "light"} else 0.55
+                base = base * (1.0 - blend) + tint * blend
+                sec = sec * (1.0 - blend * 0.8) + (tint * 0.58) * (blend * 0.8)
+            break
+
+    if any(k in lower for k in ("glossy", "polished", "mirror", "chrome", "shiny")):
+        rough = max(0.08, rough * 0.45)
+    elif any(k in lower for k in ("matte", "flat", "rough", "dusty", "weathered", "dirty")):
+        rough = min(0.95, max(rough, 0.74))
+
+    if any(k in lower for k in ("metallic", "chrome", "metal", "steel")):
+        metal = max(metal, 0.85)
+    elif any(k in lower for k in ("ceramic", "plastic", "rubber", "matte paint")):
+        metal = min(metal, 0.08)
+
+    return PBRMaterialPreset(
+        name=preset.name,
+        base_rgb=tuple(int(np.clip(v, 0, 255)) for v in base),
+        secondary_rgb=tuple(int(np.clip(v, 0, 255)) for v in sec),
+        accent_rgb=tuple(int(np.clip(v, 0, 255)) for v in acc),
+        roughness_base=round(float(rough), 3),
+        metallic_base=round(float(metal), 3),
+        pattern=preset.pattern,
+        bump_strength=preset.bump_strength,
+    )
 
 
 def _fbm_field(size: int, seed: int = 42, octaves: tuple[int, ...] = (8, 16, 32, 64, 128, 256)) -> np.ndarray:
@@ -99,9 +169,11 @@ def generate_pbr_texture_maps(
     output_dir: Path,
     resolution: int = 512,
     seed: int = 42,
+    prompt: str = "",
 ) -> Dict[str, Any]:
     """Generate structured tileable Albedo, Roughness, Metallic, Normal, AO, and ORM maps."""
-    preset = MATERIAL_PRESETS.get(preset_name, MATERIAL_PRESETS["brushed_steel"])
+    base_preset = MATERIAL_PRESETS.get(preset_name, MATERIAL_PRESETS["brushed_steel"])
+    preset = modulate_preset(base_preset, prompt=prompt)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     res = max(128, min(2048, int(resolution)))
@@ -324,11 +396,16 @@ def project_image_to_glb(
         front_img = img.convert("RGB")
         fill_rgb = np.median(np.array(front_img).reshape(-1, 3), axis=0).astype(np.uint8)
 
-    # Build a 1024x512 split atlas: left half = crisp front photo, right half = smooth tone-matched back coat
+    # Build a 1024x512 split atlas: left half = crisp front photo, right half = smooth tone-matched & textured back coat
     tile = 512
     front_resized = front_img.resize((tile, tile), Image.Resampling.LANCZOS)
     back_base = front_resized.filter(ImageFilter.GaussianBlur(radius=38))
-    back_arr = np.array(back_base, dtype=np.float32) * 0.55 + fill_rgb.astype(np.float32) * 0.45
+    coat_grain = (_fbm_field(tile, seed=77, octaves=(16, 32, 64)) - 0.5) * 14.0
+    back_arr = (
+        np.array(back_base, dtype=np.float32) * 0.52
+        + fill_rgb.astype(np.float32) * 0.48
+        + coat_grain[..., None]
+    )
     back_resized = Image.fromarray(np.clip(back_arr, 0, 255).astype(np.uint8), mode="RGB")
 
     atlas = Image.new("RGB", (tile * 2, tile))

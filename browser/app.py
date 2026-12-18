@@ -198,6 +198,17 @@ button.secondary:hover { border-color: var(--line-hover) !important; background:
 .lvl-INFO { color: #a1a1aa; font-weight: 600; }
 .lvl-WARNING { color: #fbbf24; font-weight: 600; }
 .lvl-ERROR { color: #f87171; font-weight: 600; }
+
+/* Minimal Chatbot Bubbles */
+[data-testid="chatbot"] {
+    background: #09090b !important;
+    border: 1px solid var(--line) !important;
+    border-radius: 8px !important;
+}
+[data-testid="chatbot"] .message {
+    font-size: 0.84rem !important;
+    line-height: 1.48 !important;
+}
 """
 
 
@@ -360,27 +371,76 @@ def build_gradio_interface():
             return None
         return getattr(file_obj, "name", file_obj)
 
-    def _run_command(prompt: str):
+    def _assistant_welcome() -> List[Dict[str, str]]:
+        return [
+            {
+                "role": "assistant",
+                "content": (
+                    "**RED AI 3D Maker Assistant ready.**\n"
+                    "Describe a 3D model (`Create a futuristic military armored vehicle`), upload a reference image, "
+                    "ask me to refine (`Make this object more detailed`, `Apply dark carbon fiber PBR material`), "
+                    "audit geometry (`Inspect this mesh`), control **Blender 5.1**, or prepare for **Unreal Engine 5.8**."
+                ),
+            }
+        ]
+
+    def _format_chat_history() -> List[Dict[str, str]]:
+        msgs = core.understanding.context.gradio_chat_messages()
+        return msgs if msgs else _assistant_welcome()
+
+    def _run_command(prompt: str, ref_img_input, allow_fallback: bool):
+        text = (prompt or "").strip()
+        if not text and ref_img_input is None:
+            raise gr.Error("Enter a prompt, question, or upload an image.")
         try:
-            res = core.execute_command(prompt=prompt, allow_procedural_fallback=True)
+            res = core.execute_command(
+                prompt=text,
+                image_path=ref_img_input,
+                allow_procedural_fallback=bool(allow_fallback),
+            )
             plan = res["plan"]
             gen = res.get("generation") or res.get("geometry") or res.get("texture") or {}
-            mesh = gen.get("glb_path") or gen.get("mesh_path")
-            card = _render_result_card(
-                "Command Summary",
-                [
-                    ("Task", plan["task_type"]),
-                    ("Model", plan["selected_model"]),
-                    ("Confidence", f"{int(plan['confidence'] * 100)}%"),
-                    ("Output", Path(mesh).name if mesh else "None"),
-                ],
-                note=gen.get("message") or res.get("note") or "",
+            mesh = (
+                gen.get("glb_path")
+                or gen.get("mesh_path")
+                or (res.get("unreal_export") or {}).get("exports", {}).get("glb")
+                or core.understanding.context.active_mesh_path
             )
-            return mesh, mesh, card, json.dumps(res, indent=2), _render_topbar_html(core)
+            ref_preview = gen.get("reference_image") or plan["resolved_inputs"].get("image_path")
+            sugg = res.get("suggestions") or []
+            while len(sugg) < 3:
+                sugg.append("")
+            card = _render_result_card(
+                "Assistant Execution",
+                [
+                    ("Intent", plan["task_type"]),
+                    ("Engine", plan["selected_model"]),
+                    ("Confidence", f"{int(plan['confidence'] * 100)}%"),
+                    ("Active Asset", Path(mesh).name if mesh else "None"),
+                ],
+                note=(plan.get("enhanced_prompt") if plan["task_type"] == "text_to_3d" else "") or (gen.get("message") or res.get("note") or ""),
+            )
+            return (
+                _format_chat_history(),
+                "",
+                mesh,
+                ref_preview,
+                mesh,
+                card,
+                json.dumps(res, indent=2),
+                _render_topbar_html(core),
+                gr.update(value=sugg[0] or "Inspect active mesh", visible=True),
+                gr.update(value=sugg[1] or "Apply military armor PBR material", visible=True),
+                gr.update(value=sugg[2] or "Prepare this model for Unreal Engine 5.8", visible=True),
+            )
         except Exception as exc:
             raise gr.Error(f"{type(exc).__name__}: {exc}")
 
-    def _run_text3d(prompt: str, style: str, steps: int, octree: int, seed: int, allow_fallback: bool, project_colors: bool):
+    def _clear_assistant():
+        core.understanding.context.clear_chat()
+        return _assistant_welcome(), ""
+
+    def _run_text3d(prompt: str, style: str, steps: int, octree: int, seed: int, allow_fallback: bool, project_colors: bool, enhance_p: bool):
         try:
             res = core.text_to_3d.generate(
                 prompt=prompt,
@@ -390,6 +450,7 @@ def build_gradio_interface():
                 seed=int(seed),
                 allow_procedural_fallback=bool(allow_fallback),
                 project_colors=bool(project_colors),
+                enhance_prompt=bool(enhance_p),
             )
             geo = res.get("geometry") or {}
             ref_img = res.get("reference_image")
@@ -397,11 +458,11 @@ def build_gradio_interface():
                 "Text-to-3D Result",
                 [
                     ("Pipeline", res.get("pipeline", "text_to_3d")),
-                    ("Mode", "Neural SD-Turbo -> Hunyuan3D" if res.get("neural_generation") else "Parametric Fallback"),
+                    ("Mode", "Neural SD-Turbo -> Hunyuan3D" if res.get("neural_generation") else f"Parametric {res.get('archetype', 'fallback')}"),
                     ("Verts / Faces", f"{geo.get('vertices', '-')} / {geo.get('faces', '-')}"),
                     ("Duration", f"{res.get('duration_sec', '-')}s"),
                 ],
-                note=res.get("message", ""),
+                note=res.get("enhanced_prompt") or res.get("message", ""),
             )
             return res["glb_path"], ref_img, res["glb_path"], card, json.dumps(res, indent=2), _render_topbar_html(core)
         except RedAIError as exc:
@@ -620,22 +681,51 @@ def build_gradio_interface():
 
         with gr.Tabs():
             with gr.Tab("Dashboard"):
+                chatbot_params = inspect.signature(gr.Chatbot.__init__).parameters
+                cb_kwargs: Dict[str, Any] = {
+                    "label": "RED AI 3D Maker Assistant",
+                    "value": _format_chat_history(),
+                    "height": 340,
+                }
+                if "type" in chatbot_params:
+                    cb_kwargs["type"] = "messages"
+                if "render_markdown" in chatbot_params:
+                    cb_kwargs["render_markdown"] = True
+
                 with gr.Row():
-                    cmd_in = gr.Textbox(
-                        label="Command",
-                        placeholder="Describe a 3D asset, refinement, material, or Blender action...",
-                        scale=5,
-                    )
-                    cmd_btn = gr.Button("Run", variant="primary", scale=1)
-                with gr.Row():
-                    with gr.Column(scale=2):
-                        dash_3d = gr.Model3D(label="Viewport", height=520)
                     with gr.Column(scale=1):
-                        dash_card = gr.HTML(_render_result_card("Workspace Ready", [("Status", "Idle")], "Enter a command above or switch to Text-to-3D / Image-to-3D."))
-                        dash_dl = _file_box("Output File", height=90, interactive=False)
-                        with gr.Accordion("Details", open=False):
-                            dash_out = gr.Code(label="Response JSON", language="json")
-                cmd_btn.click(_run_command, inputs=[cmd_in], outputs=[dash_3d, dash_dl, dash_card, dash_out, hero_banner], concurrency_limit=1, concurrency_id="gpu")
+                        chat_box = gr.Chatbot(**cb_kwargs)
+                        with gr.Row():
+                            sugg1 = gr.Button("Create a futuristic military armored vehicle", size="sm")
+                            sugg2 = gr.Button("Build a sci-fi bipedal mech robot", size="sm")
+                            sugg3 = gr.Button("Inspect active mesh readiness", size="sm")
+                        with gr.Row():
+                            cmd_in = gr.Textbox(
+                                label="Ask RED AI Assistant",
+                                placeholder="Describe a 3D model, material, optimization, Blender command, or ask a question...",
+                                scale=5,
+                            )
+                            cmd_btn = gr.Button("Send", variant="primary", scale=1)
+                        with gr.Row():
+                            cmd_fallback = gr.Checkbox(value=True, label="Allow CPU 3D Maker fallback when CUDA unavailable")
+                            cmd_clear = gr.Button("Clear Chat", scale=0)
+                        with gr.Accordion("Attach Reference Image (optional)", open=False):
+                            cmd_img = gr.Image(label="Reference Image", type="filepath", height=160)
+                    with gr.Column(scale=1):
+                        dash_3d = gr.Model3D(label="Viewport", height=440)
+                        with gr.Row():
+                            dash_ref_img = gr.Image(label="Concept Preview", interactive=False, height=130, scale=1)
+                            with gr.Column(scale=2):
+                                dash_card = gr.HTML(_render_result_card("Assistant Ready", [("Active Mesh", "None"), ("Pipeline", "Conversational 3D Co-Pilot")], "Type any request or click a suggestion below the chat."))
+                                dash_dl = _file_box("Output File", height=84, interactive=False)
+                with gr.Accordion("Details", open=False):
+                    dash_out = gr.Code(label="Response JSON", language="json")
+                cmd_outputs = [chat_box, cmd_in, dash_3d, dash_ref_img, dash_dl, dash_card, dash_out, hero_banner, sugg1, sugg2, sugg3]
+                cmd_btn.click(_run_command, inputs=[cmd_in, cmd_img, cmd_fallback], outputs=cmd_outputs, concurrency_limit=1, concurrency_id="gpu")
+                cmd_in.submit(_run_command, inputs=[cmd_in, cmd_img, cmd_fallback], outputs=cmd_outputs, concurrency_limit=1, concurrency_id="gpu")
+                cmd_clear.click(_clear_assistant, outputs=[chat_box, cmd_in], queue=False)
+                for s_btn in (sugg1, sugg2, sugg3):
+                    s_btn.click(lambda label: label, inputs=[s_btn], outputs=[cmd_in], queue=False)
 
             with gr.Tab("Text-to-3D"):
                 with gr.Row():
@@ -646,8 +736,9 @@ def build_gradio_interface():
                             t_steps = gr.Slider(10, 50, value=int(core.config.get("generation.default_steps", 25)), step=5, label="3D Steps")
                             t_seed = gr.Number(value=1234, label="Seed")
                         t_octree = gr.Radio([192, 256, 320, 384], value=int(core.config.get("generation.default_octree_resolution", 256)), label="Resolution")
+                        t_enhance = gr.Checkbox(value=True, label="AI-enhance prompt for clean single-object 3D studio render")
                         t_proj = gr.Checkbox(value=True, label="Project concept colors onto 3D mesh")
-                        t_fallback = gr.Checkbox(value=False, label="Allow CPU parametric fallback if neural T2I fails")
+                        t_fallback = gr.Checkbox(value=True, label="Allow CPU parametric fallback if neural GPU/T2I unavailable")
                         t_btn = gr.Button("Generate 3D", variant="primary")
                         t_ref_img = gr.Image(label="Generated Concept Image", interactive=False, height=200)
                         t_card = gr.HTML()
@@ -656,7 +747,7 @@ def build_gradio_interface():
                         t_model = gr.Model3D(label="3D Preview", height=580)
                 with gr.Accordion("Details", open=False):
                     t_status = gr.Code(label="Result JSON", language="json")
-                t_btn.click(_run_text3d, [t_prompt, t_style, t_steps, t_octree, t_seed, t_fallback, t_proj], [t_model, t_ref_img, t_dl, t_card, t_status, hero_banner], concurrency_limit=1, concurrency_id="gpu")
+                t_btn.click(_run_text3d, [t_prompt, t_style, t_steps, t_octree, t_seed, t_fallback, t_proj, t_enhance], [t_model, t_ref_img, t_dl, t_card, t_status, hero_banner], concurrency_limit=1, concurrency_id="gpu")
 
             with gr.Tab("Image-to-3D"):
                 with gr.Row():

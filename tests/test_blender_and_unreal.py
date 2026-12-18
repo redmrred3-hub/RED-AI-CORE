@@ -39,6 +39,13 @@ def test_blender_command_validation_and_safety(isolated_core, tmp_path: Path):
     with pytest.raises(ValidationError):
         validate_blender_operation({"action": "create_primitive", "params": {"primitive": "spaceship"}})
 
+    # New allowlisted procedural prop validated
+    prop_ok = validate_blender_operation(
+        {"action": "build_procedural_prop", "params": {"prop_type": "barrel", "scale": 1.5}},
+        allowed_roots=[tmp_path],
+    )
+    assert prop_ok["params"]["prop_type"] == "barrel"
+
 
 def test_blender_intelligence_translations(isolated_core):
     for prompt, expected_action in [
@@ -50,6 +57,7 @@ def test_blender_intelligence_translations(isolated_core):
         ("Unwrap the UVs.", "unwrap_uvs"),
         ("Optimize this mesh.", "modify_geometry"),
         ("Prepare this asset for Unreal Engine.", "prepare_unreal_export"),
+        ("Create a wooden barrel and scale by 2x", "build_procedural_prop"),
     ]:
         plan = isolated_core.blender_intelligence.translate(prompt)
         actions = [op["action"] for op in plan["operations"]]
