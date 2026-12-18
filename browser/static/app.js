@@ -143,10 +143,14 @@ async function refreshHealth() {
 
   const gpuGrid = document.getElementById("gpuVisualGrid");
   if (gpuGrid) {
+    const dev0 = (h.hardware.gpu.devices || [])[0] || {};
+    const allocGb = dev0.allocated_gb !== undefined ? dev0.allocated_gb : 0;
+    const resGb = dev0.reserved_gb !== undefined ? dev0.reserved_gb : 0;
     const tiles = [
       ["Primary GPU", gpuName],
       ["CUDA Active", String(h.hardware.gpu.cuda_available)],
       ["VRAM Free / Total", `${vramFree} / ${vramTotal} GB`],
+      ["PyTorch Alloc / Reserved", `${allocGb} / ${resGb} GB`],
       ["RAM Free / Total", `${h.hardware.memory.ram_available_gb} / ${h.hardware.memory.ram_total_gb} GB`],
       ["Workspace Disk", `${h.hardware.disk.workspace_used_gb} GB`],
       ["Blender 5.1", h.blender.bridge_connected ? "LIVE" : (h.blender.blender_detected ? "Detected" : "Offline")],
@@ -360,6 +364,11 @@ window.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("btnRefreshHealth").onclick = refreshHealth;
   document.getElementById("btnGpuRefresh").onclick = refreshHealth;
+  document.getElementById("btnGpuFreeVram").onclick = async () => {
+    const res = await api("/api/gpu/unload", { method: "POST" });
+    showAlert(`Unloaded ${res.unloaded_count} model(s) & cleared CUDA cache.`);
+    refreshHealth();
+  };
   document.getElementById("btnLibRefresh").onclick = refreshLibrary;
   document.getElementById("btnLogsRefresh").onclick = refreshPresetsAndLogs;
   document.getElementById("btnReloadSettings").onclick = refreshPresetsAndLogs;

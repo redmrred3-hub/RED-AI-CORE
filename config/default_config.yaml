@@ -28,11 +28,12 @@ datasets:
   paint_subfolder: "hunyuan3d-paint-pbr-v2-1"
 
 gpu:
-  min_shape_vram_gb: 9.5
+  min_shape_vram_gb: 6.0
   min_paint_vram_gb: 15.5
-  min_t2i_vram_gb: 5.5
-  enable_cpu_offload_below_vram_gb: 10.5
+  min_t2i_vram_gb: 3.5
+  enable_cpu_offload_below_vram_gb: 16.0
   low_vram_mode: true
+  unload_to_cpu_after_inference: true
   staged_execution: true
   clear_cache_between_stages: true
 
@@ -40,7 +41,7 @@ generation:
   default_steps: 25
   default_guidance: 5.0
   default_octree_resolution: 256
-  default_num_chunks: 64000
+  default_num_chunks: 12000
   enable_flashvdm: true
   default_seed: 1234
   enable_background_removal: true

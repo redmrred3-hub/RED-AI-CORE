@@ -1,6 +1,7 @@
 """Stage 4: Tencent Hunyuan3D-2.1 Image-to-3D Generation Engine."""
 from __future__ import annotations
 
+import contextlib
 import logging
 from pathlib import Path
 import sys
@@ -66,6 +67,24 @@ def _extract_studio_matte(img: Image.Image) -> Image.Image:
     alpha_img = Image.fromarray(alpha, mode="L").filter(ImageFilter.GaussianBlur(radius=1.0))
     rgba[..., 3] = np.array(alpha_img, dtype=np.uint8)
     return Image.fromarray(rgba, mode="RGBA")
+
+
+def _move_pipeline_device(pipeline: Any, device: str) -> None:
+    """Safely move Hunyuan3D pipeline and common submodules between GPU and CPU RAM."""
+    if getattr(pipeline, "_redai_cpu_offload", False):
+        return
+    try:
+        if hasattr(pipeline, "to"):
+            pipeline.to(device)
+    except Exception:
+        pass
+    for attr in ("model", "vae", "conditioner", "image_processor"):
+        sub = getattr(pipeline, attr, None)
+        if sub is not None and hasattr(sub, "to"):
+            try:
+                sub.to(device)
+            except Exception:
+                pass
 
 
 def _center_and_pad_square(img: Image.Image, margin_ratio: float = 0.12) -> Image.Image:
@@ -169,6 +188,7 @@ class HunyuanImageTo3DEngine:
 
         import torch
 
+        self.core.models.clear_cuda_cache()
         ds = self.core.config.dataset_paths()
         subfolder = str(self.core.config.get("datasets.shape_subfolder", "hunyuan3d-dit-v2-1"))
         pipeline_cls = self._import_pipeline_classes()
@@ -201,15 +221,6 @@ class HunyuanImageTo3DEngine:
                 dtype=torch.float16,
             )
 
-        free_vram = float(avail.get("free_vram_gb", 0.0))
-        offload_threshold = float(self.core.config.get("gpu.enable_cpu_offload_below_vram_gb", 10.5))
-        if free_vram < offload_threshold and hasattr(pipeline, "enable_model_cpu_offload"):
-            try:
-                pipeline.enable_model_cpu_offload()
-                log.info("Enabled Hunyuan3D model CPU offload for %.2f GB VRAM environment.", free_vram)
-            except Exception as exc:
-                log.warning("Could not enable model CPU offload: %s", exc)
-
         if bool(self.core.config.get("generation.enable_flashvdm", True)) and hasattr(pipeline, "enable_flashvdm"):
             try:
                 pipeline.enable_flashvdm(enabled=True, mc_algo="mc", replace_vae=False)
@@ -217,13 +228,30 @@ class HunyuanImageTo3DEngine:
             except Exception as exc:
                 log.warning("Could not enable FlashVDM decoder (%s); using default volume decoder.", exc)
 
+        free_vram = float(avail.get("free_vram_gb", 0.0))
+        offload_threshold = float(self.core.config.get("gpu.enable_cpu_offload_below_vram_gb", 16.0))
+        low_vram = bool(self.core.config.get("gpu.low_vram_mode", True))
+        if (low_vram or free_vram < offload_threshold) and hasattr(pipeline, "enable_model_cpu_offload"):
+            try:
+                pipeline.enable_model_cpu_offload()
+                pipeline._redai_cpu_offload = True
+                log.info("Enabled Hunyuan3D model CPU offload (free_vram=%.2f GB).", free_vram)
+            except Exception as exc:
+                log.warning("Could not enable model CPU offload (%s); using stage-level CPU offload.", exc)
+
+        if low_vram and not getattr(pipeline, "_redai_cpu_offload", False):
+            # Park weights in System RAM until active inference begins
+            _move_pipeline_device(pipeline, "cpu")
+        self.core.models.clear_cuda_cache()
+
         return pipeline
 
     @staticmethod
     def _unload_pipeline(pipeline: Any) -> None:
         try:
-            if hasattr(pipeline, "to"):
-                pipeline.to("cpu")
+            if hasattr(pipeline, "maybe_free_model_hooks"):
+                pipeline.maybe_free_model_hooks()
+            _move_pipeline_device(pipeline, "cpu")
         except Exception:
             pass
 
@@ -275,7 +303,7 @@ class HunyuanImageTo3DEngine:
         steps_val = int(steps or self.core.config.get("generation.default_steps", 25))
         guidance_val = float(guidance if guidance is not None else self.core.config.get("generation.default_guidance", 5.0))
         octree_val = int(octree_resolution or self.core.config.get("generation.default_octree_resolution", 256))
-        chunks_val = int(num_chunks or self.core.config.get("generation.default_num_chunks", 64000))
+        chunks_val = int(num_chunks or self.core.config.get("generation.default_num_chunks", 12000))
         seed_val = int(seed if seed is not None else self.core.config.get("generation.default_seed", 1234))
         rembg_flag = bool(
             self.core.config.get("generation.enable_background_removal", True)
@@ -294,21 +322,30 @@ class HunyuanImageTo3DEngine:
 
         prepared_image = self._prepare_image(src, rembg_flag)
 
+        low_vram = bool(self.core.config.get("gpu.low_vram_mode", True))
+        unload_after = bool(self.core.config.get("gpu.unload_to_cpu_after_inference", True))
+
         def _infer(steps: int, guidance: float, octree_resolution: int, num_chunks: int):
             import torch
 
+            if low_vram and not getattr(pipeline, "_redai_cpu_offload", False):
+                _move_pipeline_device(pipeline, "cuda")
+
             gen = torch.Generator().manual_seed(seed_val)
-            result = pipeline(
-                image=prepared_image,
-                num_inference_steps=steps,
-                guidance_scale=guidance,
-                generator=gen,
-                octree_resolution=octree_resolution,
-                num_chunks=num_chunks,
-                output_type="trimesh",
-                enable_pbar=True,
-            )
+            inf_ctx = torch.inference_mode() if hasattr(torch, "inference_mode") else contextlib.nullcontext()
+            with inf_ctx:
+                result = pipeline(
+                    image=prepared_image,
+                    num_inference_steps=steps,
+                    guidance_scale=guidance,
+                    generator=gen,
+                    octree_resolution=octree_resolution,
+                    num_chunks=num_chunks,
+                    output_type="trimesh",
+                    enable_pbar=True,
+                )
             mesh = result[0]
+            del result
             if isinstance(mesh, (list, tuple)):
                 mesh = mesh[0]
             if not hasattr(mesh, "export"):
@@ -318,15 +355,21 @@ class HunyuanImageTo3DEngine:
         if task_id:
             self.core.tasks.update_progress(task_id, 55.0, "generating_shape")
 
-        mesh, recovery_info = self.core.recovery.run_with_gpu_recovery(
-            _infer,
-            {
-                "steps": steps_val,
-                "guidance": guidance_val,
-                "octree_resolution": octree_val,
-                "num_chunks": chunks_val,
-            },
-        )
+        try:
+            mesh, recovery_info = self.core.recovery.run_with_gpu_recovery(
+                _infer,
+                {
+                    "steps": steps_val,
+                    "guidance": guidance_val,
+                    "octree_resolution": octree_val,
+                    "num_chunks": chunks_val,
+                },
+            )
+        finally:
+            if (low_vram or unload_after) and not getattr(pipeline, "_redai_cpu_offload", False):
+                # Keep weights warm in CPU RAM while immediately freeing CUDA VRAM after inference
+                _move_pipeline_device(pipeline, "cpu")
+            self.core.models.clear_cuda_cache()
 
         out_dir = self.core.config.path("output_dir")
         out_dir.mkdir(parents=True, exist_ok=True)

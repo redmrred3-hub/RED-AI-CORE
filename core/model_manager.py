@@ -150,9 +150,12 @@ class ModelManager:
             import torch
 
             if torch.cuda.is_available():
+                torch.cuda.synchronize()
                 torch.cuda.empty_cache()
                 if hasattr(torch.cuda, "ipc_collect"):
                     torch.cuda.ipc_collect()
+                if hasattr(torch.cuda, "reset_peak_memory_stats"):
+                    torch.cuda.reset_peak_memory_stats()
         except Exception:
             pass
 

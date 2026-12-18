@@ -226,3 +226,40 @@ def test_studio_background_matte_and_expanded_procedural_archetypes():
     ]:
         mesh = build_procedural_mesh(prompt=prompt, archetype=archetype)
         assert len(mesh.vertices) > 16 and len(mesh.faces) > 16
+
+
+def test_hunyuan_low_vram_cpu_offload_after_inference(isolated_core, tmp_path: Path, monkeypatch):
+    import sys
+    import types
+
+    img_path = tmp_path / "obj.png"
+    Image.new("RGBA", (64, 64), (180, 50, 50, 255)).save(img_path)
+    sample_mesh = trimesh.creation.icosphere(subdivisions=1, radius=0.8)
+    device_moves = []
+
+    class FakePipeline:
+        def to(self, dev):
+            device_moves.append(dev)
+            return self
+
+        def __call__(self, **kwargs):
+            return [sample_mesh]
+
+    fake_pipe = FakePipeline()
+    fake_torch = types.SimpleNamespace(Generator=lambda: types.SimpleNamespace(manual_seed=lambda s: f"gen_{s}"))
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+
+    with (
+        patch.object(isolated_core.models, "acquire", return_value=fake_pipe),
+        patch.object(isolated_core.models, "clear_cuda_cache") as clear_mock,
+    ):
+        isolated_core.image_to_3d.generate(
+            image_path=img_path,
+            steps=10,
+            remove_background=False,
+            process_geometry=False,
+            project_colors=False,
+        )
+
+    assert device_moves == ["cuda", "cpu"]
+    assert clear_mock.called

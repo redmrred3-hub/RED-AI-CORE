@@ -1,8 +1,12 @@
 """RED AI CORE — Central orchestrator coordinating all 12 RED AI stages."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Dict, Optional
+
+# Reduce CUDA allocator fragmentation on 14.5 GB T4 GPUs when PyTorch loads later
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 from config import ConfigManager
 from core.diagnostics import run_system_diagnostics

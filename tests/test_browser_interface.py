@@ -106,9 +106,12 @@ def test_fastapi_studio_endpoints(isolated_core):
     bad_dl = client.get("/api/files/download", params={"path": "C:/Windows/System32/drivers/etc/hosts"})
     assert bad_dl.status_code == 403
 
-    # Backup & Logs
+    # Backup, Logs & GPU VRAM unload endpoint
     assert client.post("/api/storage/backup").status_code == 200
     assert client.get("/api/logs").status_code == 200
+    gpu_free = client.post("/api/gpu/unload")
+    assert gpu_free.status_code == 200
+    assert "unloaded_count" in gpu_free.json()
 
 
 def test_gradio_interface_builds_cleanly(isolated_core, monkeypatch):

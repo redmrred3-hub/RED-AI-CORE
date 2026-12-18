@@ -120,6 +120,12 @@ def create_app(core_instance=None, mount_gradio: bool = False) -> FastAPI:
     def api_diagnostics():
         return core.diagnostics()
 
+    @app.post("/api/gpu/unload")
+    def api_gpu_unload():
+        count = core.models.unload_all()
+        core.models.clear_cuda_cache()
+        return {"unloaded_count": count, "hardware": core.hardware.snapshot()}
+
     @app.post("/api/understand")
     def api_understand(req: UnderstandRequest):
         return core.understanding.analyze(prompt=req.prompt, image_path=req.image_path, mesh_path=req.mesh_path)

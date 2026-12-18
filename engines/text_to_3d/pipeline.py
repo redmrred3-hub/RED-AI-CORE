@@ -1,6 +1,7 @@
 """Stage 3: Honest Text-to-3D Engine (Staged T2I -> Hunyuan3D-2.1 + Multi-Part Parametric Fallback)."""
 from __future__ import annotations
 
+import contextlib
 import logging
 from pathlib import Path
 import time
@@ -228,6 +229,7 @@ class TextTo3DEngine:
         import torch
         from diffusers import AutoPipelineForText2Image
 
+        self.core.models.clear_cuda_cache()
         model_id = str(self.core.config.get("generation.text_to_image.model_id", "stabilityai/sd-turbo"))
         fallback_id = str(
             self.core.config.get("generation.text_to_image.fallback_model_id", "stable-diffusion-v1-5/stable-diffusion-v1-5")
@@ -245,15 +247,32 @@ class TextTo3DEngine:
             self._t2i_is_turbo = "turbo" in fallback_id.lower()
 
         if hasattr(pipe, "enable_attention_slicing"):
-            pipe.enable_attention_slicing()
+            try:
+                pipe.enable_attention_slicing("max")
+            except TypeError:
+                pipe.enable_attention_slicing()
+        if hasattr(pipe, "enable_vae_slicing"):
+            pipe.enable_vae_slicing()
+        if hasattr(pipe, "enable_vae_tiling"):
+            pipe.enable_vae_tiling()
         if hasattr(pipe, "safety_checker"):
             pipe.safety_checker = None
-        pipe = pipe.to("cuda")
+
+        low_vram = bool(self.core.config.get("gpu.low_vram_mode", True))
+        if low_vram and hasattr(pipe, "enable_model_cpu_offload"):
+            try:
+                pipe.enable_model_cpu_offload()
+            except Exception:
+                pipe = pipe.to("cuda")
+        else:
+            pipe = pipe.to("cuda")
         return pipe
 
     @staticmethod
     def _unload_t2i_pipeline(pipe: Any) -> None:
         try:
+            if hasattr(pipe, "maybe_free_model_hooks"):
+                pipe.maybe_free_model_hooks()
             if hasattr(pipe, "to"):
                 pipe.to("cpu")
         except Exception:
@@ -294,6 +313,7 @@ class TextTo3DEngine:
         height = int(self.core.config.get("generation.text_to_image.height", 512))
         gen = torch.Generator(device="cuda").manual_seed(seed)
 
+        inf_ctx = torch.inference_mode() if hasattr(torch, "inference_mode") else contextlib.nullcontext()
         try:
             call_kw: Dict[str, Any] = {
                 "prompt": styled_prompt,
@@ -305,9 +325,11 @@ class TextTo3DEngine:
             }
             if neg_prompt is not None:
                 call_kw["negative_prompt"] = neg_prompt
-            image = pipe(**call_kw).images[0]
+            with inf_ctx:
+                image = pipe(**call_kw).images[0]
         finally:
             self.core.models.unload(self.T2I_MODEL_NAME)
+            self.core.models.clear_cuda_cache()
 
         assets_dir = self.core.config.path("assets_dir")
         assets_dir.mkdir(parents=True, exist_ok=True)
