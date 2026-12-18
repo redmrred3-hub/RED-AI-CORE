@@ -18,25 +18,25 @@ from core import RedAIError, get_core
 from engines.texture.pbr_generator import MATERIAL_PRESETS
 
 RED_AI_LOGO = """
-<svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-  <path d="M12 2.5L20.5 7.4V16.6L12 21.5L3.5 16.6V7.4L12 2.5Z" stroke="#dc2626" stroke-width="1.8"/>
-  <path d="M12 2.5V12M12 12L20.5 7.4M12 12L3.5 7.4" stroke="#a1a1aa" stroke-width="1.3"/>
-  <circle cx="12" cy="12" r="2.1" fill="#dc2626"/>
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <path d="M12 2.5L21 20H16.6L14.6 15.8H9.4L7.4 20H3L12 2.5Z" fill="#d92638"/>
+  <path d="M12 8.2L10.3 12.6H13.7L12 8.2Z" fill="#14161d"/>
 </svg>
 """
 
 RED_AI_CSS = """
 :root {
-    --bg: #09090b;
-    --panel: #111114;
-    --well: #18181c;
-    --line: #232329;
-    --line-hover: #3f3f46;
-    --text: #f4f4f5;
-    --sub: #a1a1aa;
-    --muted: #71717a;
-    --accent: #dc2626;
-    --accent-hover: #ef4444;
+    --bg: #0c0d11;
+    --panel: #14161d;
+    --surface: #191c25;
+    --well: #0f1117;
+    --line: #232631;
+    --line-hover: #323646;
+    --text: #f3f4f6;
+    --sub: #9ca3af;
+    --muted: #6e7585;
+    --accent: #d92638;
+    --accent-hover: #ea3346;
 }
 body, .gradio-container {
     background: var(--bg) !important;
@@ -46,27 +46,27 @@ body, .gradio-container {
 footer { display: none !important; }
 .gradio-container .contain { max-width: 1460px !important; padding-top: 10px !important; }
 
-/* Strip clunky Gradio borders & gray wrappers */
+/* Subtle desktop panels & soft elevation */
 .block, .form, .panel, [data-testid="block"], .gr-box {
     background: var(--panel) !important;
     border: 1px solid var(--line) !important;
-    border-radius: 8px !important;
-    box-shadow: none !important;
+    border-radius: 10px !important;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28) !important;
 }
-.form > .block { border: none !important; background: transparent !important; padding: 4px 0 !important; }
+.form > .block { border: none !important; background: transparent !important; box-shadow: none !important; padding: 4px 0 !important; }
 .row, .column { gap: 12px !important; }
 
 input, textarea, select, .wrap-inner, .secondary-wrap {
     background: var(--well) !important;
     border: 1px solid var(--line) !important;
-    border-radius: 6px !important;
+    border-radius: 8px !important;
     color: var(--text) !important;
     font-size: 0.875rem !important;
     transition: border-color 0.16s ease, background-color 0.16s ease !important;
 }
 input:focus, textarea:focus, select:focus {
     border-color: var(--line-hover) !important;
-    background: #1d1d22 !important;
+    background: #141720 !important;
     box-shadow: none !important;
     outline: none !important;
 }
@@ -79,56 +79,73 @@ label span, .block > label {
 
 /* Dialogs & Accordions */
 [role="dialog"], .modal-box, .accordion {
-    background: #111114 !important;
-    border: 1px solid #27272e !important;
-    border-radius: 8px !important;
+    background: var(--panel) !important;
+    border: 1px solid var(--line) !important;
+    border-radius: 10px !important;
 }
 
-/* Clean Architectural Tab Strip */
+/* Clean Pill Tab Strip */
 .tab-nav {
     border-bottom: 1px solid var(--line) !important;
-    gap: 2px !important;
-    padding-bottom: 0 !important;
+    gap: 4px !important;
+    padding-bottom: 6px !important;
     margin-bottom: 14px !important;
 }
 .tab-nav button {
-    border: none !important;
-    border-bottom: 2px solid transparent !important;
-    border-radius: 0 !important;
-    color: var(--muted) !important;
+    border: 1px solid transparent !important;
+    border-radius: 8px !important;
+    color: var(--sub) !important;
     font-size: 0.82rem !important;
     font-weight: 500 !important;
-    padding: 8px 12px !important;
+    padding: 7px 13px !important;
     background: transparent !important;
-    transition: color 0.15s ease, border-color 0.15s ease !important;
+    transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease !important;
 }
-.tab-nav button:hover { color: var(--text) !important; }
+.tab-nav button:hover { color: var(--text) !important; background: var(--surface) !important; }
 .tab-nav button.selected {
-    color: var(--text) !important;
-    background: transparent !important;
-    border-bottom: 2px solid var(--accent) !important;
+    color: #ffffff !important;
+    font-weight: 600 !important;
+    background: linear-gradient(90deg, rgba(217, 38, 56, 0.25) 0%, rgba(217, 38, 56, 0.84) 100%) !important;
+    border-color: rgba(217, 38, 56, 0.55) !important;
 }
 
-/* Crisp Tactile Buttons */
+/* Tactile CTA & Secondary Buttons */
 button.primary {
     background: var(--accent) !important;
-    border: 1px solid #b91c1c !important;
-    border-radius: 6px !important;
+    border: 1px solid #b91c2b !important;
+    border-radius: 8px !important;
     font-size: 0.84rem !important;
     font-weight: 600 !important;
-    color: #fff !important;
-    transition: background-color 0.15s ease, transform 0.12s ease !important;
+    color: #ffffff !important;
+    transition: background-color 0.15s ease !important;
 }
-button.primary:hover { background: var(--accent-hover) !important; transform: translateY(-1px) !important; }
+button.primary:hover { background: var(--accent-hover) !important; }
 button.secondary {
-    background: var(--well) !important;
+    background: var(--surface) !important;
     border: 1px solid var(--line) !important;
-    border-radius: 6px !important;
+    border-radius: 8px !important;
     font-size: 0.82rem !important;
     color: var(--text) !important;
     transition: border-color 0.15s ease, background-color 0.15s ease !important;
 }
-button.secondary:hover { border-color: var(--line-hover) !important; background: #202026 !important; }
+button.secondary:hover { border-color: var(--line-hover) !important; background: #202430 !important; }
+
+/* Feature Quick-Card Buttons */
+.quick-card-btn {
+    background: var(--panel) !important;
+    border: 1px solid var(--line) !important;
+    border-radius: 10px !important;
+    padding: 13px 12px !important;
+    color: var(--text) !important;
+    font-weight: 600 !important;
+    font-size: 0.84rem !important;
+    text-align: center !important;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24) !important;
+}
+.quick-card-btn:hover {
+    border-color: var(--accent) !important;
+    background: linear-gradient(180deg, rgba(217, 38, 56, 0.10) 0%, var(--panel) 100%) !important;
+}
 
 /* Subtle Tactile Upload Dropzones (no floating gimmicks) */
 [data-testid="image"] .upload-container,
@@ -228,22 +245,21 @@ def _render_topbar_html(core) -> str:
     ds = core.image_to_3d.availability()
     gpu_label = gpu.get("primary_gpu") or "CPU"
     vram_label = f"{gpu.get('free_vram_gb', 0)}/{gpu.get('total_vram_gb', 0)} GB" if gpu.get("total_vram_gb") else "CPU"
-    ds_pill = "<span class='m-pill ok'>Dataset Ready</span>" if ds["shape_checkpoint"] else "<span class='m-pill warn'>Dataset Missing</span>"
-    cuda_pill = "<span class='m-pill ok'><span class='dot-live'></span>CUDA</span>" if gpu.get("cuda_available") else "<span class='m-pill warn'>CPU Only</span>"
-    bl_pill = "<span class='m-pill ok'>Blender 5.1 Live</span>" if bl["bridge_connected"] else "<span class='m-pill'>Blender Offline</span>"
+    ds_pill = "<span class='m-pill ok'><span class='dot-live'></span>Hunyuan3D-2.1</span>" if (ds["shape_checkpoint"] and gpu.get("cuda_available")) else "<span class='m-pill warn'>Hunyuan3D-2.1</span>"
+    bl_pill = "<span class='m-pill ok'><span class='dot-live'></span>Blender 5.1</span>" if bl["bridge_connected"] else "<span class='m-pill'>Blender 5.1</span>"
+    ue_pill = "<span class='m-pill ok'><span class='dot-live'></span>Unreal Engine 5.8</span>"
     return (
         "<div class='studio-topbar'>"
         "<div class='studio-brand'>"
         f"{RED_AI_LOGO}"
-        "<span class='studio-title'>RED AI</span>"
-        "<span class='studio-sep'>/</span>"
-        "<span class='studio-meta'>3D Creation &amp; Automation Studio</span>"
+        "<span class='studio-title'><span style='color:#d92638'>RED</span> AI CORE</span>"
+        "<span class='studio-sep'>—</span>"
+        "<span class='studio-meta'>3D Creation &amp; Blender 5.1 Automation</span>"
         "</div>"
         "<div class='studio-pills'>"
-        f"<span class='m-pill ok'>{_esc(core.config.environment.upper())}</span>"
+        f"{ds_pill}{bl_pill}{ue_pill}"
         f"<span class='m-pill'>{_esc(gpu_label)} ({_esc(vram_label)})</span>"
         f"<span class='m-pill'>RAM {_esc(mem['ram_available_gb'])}/{_esc(mem['ram_total_gb'])} GB</span>"
-        f"{cuda_pill}{ds_pill}{bl_pill}"
         "</div></div>"
     )
 
@@ -388,13 +404,20 @@ def build_gradio_interface():
         msgs = core.understanding.context.gradio_chat_messages()
         return msgs if msgs else _assistant_welcome()
 
-    def _run_command(prompt: str, ref_img_input, allow_fallback: bool):
+    def _run_command(prompt: str, mode: str, ref_img_input, allow_fallback: bool):
         text = (prompt or "").strip()
-        if not text and ref_img_input is None:
-            raise gr.Error("Enter a prompt, question, or upload an image.")
+        if not text and ref_img_input is None and mode != "Inspect Active Mesh":
+            raise gr.Error("Enter a prompt, question, or attach a reference image.")
+        eff_prompt = text
+        if mode == "Inspect Active Mesh" and not text:
+            eff_prompt = "Inspect active mesh topology and UVs"
+        elif mode == "Blender 5.1 Action" and text and "blender" not in text.lower():
+            eff_prompt = f"Open Blender and {text}"
+        elif mode == "Text-to-3D Generation" and text and not text.lower().startswith(("create", "generate", "make", "build")):
+            eff_prompt = f"Create {text}"
         try:
             res = core.execute_command(
-                prompt=text,
+                prompt=eff_prompt,
                 image_path=ref_img_input,
                 allow_procedural_fallback=bool(allow_fallback),
             )
@@ -679,11 +702,48 @@ def build_gradio_interface():
         hero_banner = gr.HTML(_render_topbar_html(core))
         telemetry_timer = gr.Timer(value=4.0) if hasattr(gr, "Timer") else None
 
-        with gr.Tabs():
-            with gr.Tab("Dashboard"):
+        with gr.Tabs() as main_tabs:
+            with gr.Tab("Dashboard", id="dashboard"):
+                # Top Row: 5 Quick-Access Feature Cards
+                with gr.Row():
+                    q_t23d = gr.Button("Text to 3D — Create from text", elem_classes=["quick-card-btn"])
+                    q_i23d = gr.Button("Image to 3D — Convert image to 3D", elem_classes=["quick-card-btn"])
+                    q_prev = gr.Button("3D Preview — View, edit & export", elem_classes=["quick-card-btn"])
+                    q_mat = gr.Button("Materials — PBR textures & shaders", elem_classes=["quick-card-btn"])
+                    q_bl = gr.Button("Blender Control — Automate Blender 5.1", elem_classes=["quick-card-btn"])
+
+                # Prominent AI Command Input Section
+                with gr.Group():
+                    with gr.Row():
+                        cmd_in = gr.Textbox(
+                            label="AI Command",
+                            placeholder="Create a futuristic military vehicle...",
+                            scale=5,
+                        )
+                        cmd_mode = gr.Dropdown(
+                            choices=[
+                                "RED AI Natural-Language Command",
+                                "Text-to-3D Generation",
+                                "Inspect Active Mesh",
+                                "Blender 5.1 Action",
+                            ],
+                            value="RED AI Natural-Language Command",
+                            label="Mode",
+                            scale=2,
+                        )
+                        cmd_btn = gr.Button("Execute Command", variant="primary", scale=1)
+                    with gr.Row():
+                        sugg1 = gr.Button("Create a futuristic military vehicle", size="sm")
+                        sugg2 = gr.Button("Build a sci-fi bipedal mech robot", size="sm")
+                        sugg3 = gr.Button("Inspect active mesh topology and UVs", size="sm")
+                        cmd_fallback = gr.Checkbox(value=True, label="CPU 3D fallback if no CUDA")
+                        cmd_clear = gr.Button("Clear", size="sm", scale=0)
+                    with gr.Accordion("Attach Reference Image (optional)", open=False):
+                        cmd_img = gr.Image(label="Reference Image", type="filepath", height=150)
+
                 chatbot_params = inspect.signature(gr.Chatbot.__init__).parameters
                 cb_kwargs: Dict[str, Any] = {
-                    "label": "RED AI 3D Maker Assistant",
+                    "label": "Execution Plan & Assistant Output",
                     "value": _format_chat_history(),
                     "height": 340,
                 }
@@ -692,42 +752,31 @@ def build_gradio_interface():
                 if "render_markdown" in chatbot_params:
                     cb_kwargs["render_markdown"] = True
 
+                # Two Clearly Separated Side-by-Side Workspace Panels
                 with gr.Row():
                     with gr.Column(scale=1):
-                        chat_box = gr.Chatbot(**cb_kwargs)
-                        with gr.Row():
-                            sugg1 = gr.Button("Create a futuristic military armored vehicle", size="sm")
-                            sugg2 = gr.Button("Build a sci-fi bipedal mech robot", size="sm")
-                            sugg3 = gr.Button("Inspect active mesh readiness", size="sm")
-                        with gr.Row():
-                            cmd_in = gr.Textbox(
-                                label="Ask RED AI Assistant",
-                                placeholder="Describe a 3D model, material, optimization, Blender command, or ask a question...",
-                                scale=5,
-                            )
-                            cmd_btn = gr.Button("Send", variant="primary", scale=1)
-                        with gr.Row():
-                            cmd_fallback = gr.Checkbox(value=True, label="Allow CPU 3D Maker fallback when CUDA unavailable")
-                            cmd_clear = gr.Button("Clear Chat", scale=0)
-                        with gr.Accordion("Attach Reference Image (optional)", open=False):
-                            cmd_img = gr.Image(label="Reference Image", type="filepath", height=160)
+                        dash_3d = gr.Model3D(label="3D Viewport", height=460)
+                        dash_dl = _file_box("Download Output GLB", height=84, interactive=False)
                     with gr.Column(scale=1):
-                        dash_3d = gr.Model3D(label="Viewport", height=440)
-                        with gr.Row():
-                            dash_ref_img = gr.Image(label="Concept Preview", interactive=False, height=130, scale=1)
-                            with gr.Column(scale=2):
-                                dash_card = gr.HTML(_render_result_card("Assistant Ready", [("Active Mesh", "None"), ("Pipeline", "Conversational 3D Co-Pilot")], "Type any request or click a suggestion below the chat."))
-                                dash_dl = _file_box("Output File", height=84, interactive=False)
-                with gr.Accordion("Details", open=False):
-                    dash_out = gr.Code(label="Response JSON", language="json")
+                        dash_card = gr.HTML(_render_result_card("Execution Plan & Output", [("Status", "No execution yet")], "Run a command above to generate or inspect a 3D model."))
+                        chat_box = gr.Chatbot(**cb_kwargs)
+                        dash_ref_img = gr.Image(label="Concept Preview", interactive=False, height=130)
+                        with gr.Accordion("Raw JSON", open=False):
+                            dash_out = gr.Code(label="Response JSON", language="json")
+
                 cmd_outputs = [chat_box, cmd_in, dash_3d, dash_ref_img, dash_dl, dash_card, dash_out, hero_banner, sugg1, sugg2, sugg3]
-                cmd_btn.click(_run_command, inputs=[cmd_in, cmd_img, cmd_fallback], outputs=cmd_outputs, concurrency_limit=1, concurrency_id="gpu")
-                cmd_in.submit(_run_command, inputs=[cmd_in, cmd_img, cmd_fallback], outputs=cmd_outputs, concurrency_limit=1, concurrency_id="gpu")
+                cmd_btn.click(_run_command, inputs=[cmd_in, cmd_mode, cmd_img, cmd_fallback], outputs=cmd_outputs, concurrency_limit=1, concurrency_id="gpu")
+                cmd_in.submit(_run_command, inputs=[cmd_in, cmd_mode, cmd_img, cmd_fallback], outputs=cmd_outputs, concurrency_limit=1, concurrency_id="gpu")
                 cmd_clear.click(_clear_assistant, outputs=[chat_box, cmd_in], queue=False)
                 for s_btn in (sugg1, sugg2, sugg3):
                     s_btn.click(lambda label: label, inputs=[s_btn], outputs=[cmd_in], queue=False)
+                q_t23d.click(lambda: gr.Tabs(selected="text_to_3d"), outputs=[main_tabs], queue=False)
+                q_i23d.click(lambda: gr.Tabs(selected="image_to_3d"), outputs=[main_tabs], queue=False)
+                q_prev.click(lambda: gr.Tabs(selected="preview"), outputs=[main_tabs], queue=False)
+                q_mat.click(lambda: gr.Tabs(selected="materials"), outputs=[main_tabs], queue=False)
+                q_bl.click(lambda: gr.Tabs(selected="blender"), outputs=[main_tabs], queue=False)
 
-            with gr.Tab("Text-to-3D"):
+            with gr.Tab("Text-to-3D", id="text_to_3d"):
                 with gr.Row():
                     with gr.Column(scale=1):
                         t_prompt = gr.Textbox(label="Prompt", placeholder="Futuristic military armored vehicle")
@@ -749,7 +798,7 @@ def build_gradio_interface():
                     t_status = gr.Code(label="Result JSON", language="json")
                 t_btn.click(_run_text3d, [t_prompt, t_style, t_steps, t_octree, t_seed, t_fallback, t_proj, t_enhance], [t_model, t_ref_img, t_dl, t_card, t_status, hero_banner], concurrency_limit=1, concurrency_id="gpu")
 
-            with gr.Tab("Image-to-3D"):
+            with gr.Tab("Image-to-3D", id="image_to_3d"):
                 with gr.Row():
                     with gr.Column(scale=1):
                         i_img = gr.Image(label="Reference Image", type="filepath", height=230)
@@ -770,7 +819,7 @@ def build_gradio_interface():
                     i_status = gr.Code(label="Result JSON", language="json")
                 i_btn.click(_run_image3d, [i_img, i_steps, i_cfg, i_oct, i_seed, i_rembg, i_proj_color], [i_model, i_dl, i_card, i_status, hero_banner], concurrency_limit=1, concurrency_id="gpu")
 
-            with gr.Tab("3D Preview"):
+            with gr.Tab("3D Preview", id="preview"):
                 with gr.Row():
                     with gr.Column(scale=1):
                         p_file = _file_box("Mesh File (uses active mesh if empty)", height=110)
@@ -791,7 +840,7 @@ def build_gradio_interface():
                 p_btn.click(_process_mesh, [p_file, p_opt, p_faces], [p_model, p_dl, p_card, p_report])
                 ue_btn.click(_unreal_prep, [p_file, ue_name, ue_cm], [p_dl, p_card, p_report])
 
-            with gr.Tab("Materials"):
+            with gr.Tab("Materials", id="materials"):
                 with gr.Row():
                     with gr.Column(scale=1):
                         with gr.Row():
@@ -835,7 +884,7 @@ def build_gradio_interface():
                 lib_load_btn.click(_preview_library_asset, [lib_pick], [lib_3d, lib_dl, lib_card])
                 lib_del_btn.click(_delete_library_asset, [lib_pick, lib_q], [lib_table, lib_pick])
 
-            with gr.Tab("Blender Control"):
+            with gr.Tab("Blender Control", id="blender"):
                 with gr.Row():
                     with gr.Column(scale=1):
                         b_prompt = gr.Textbox(label="Blender 5.1 Instruction", placeholder="Make a realistic wooden table / Add a camera / Unwrap UVs")

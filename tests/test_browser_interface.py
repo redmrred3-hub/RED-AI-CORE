@@ -32,6 +32,11 @@ def test_fastapi_studio_endpoints(isolated_core):
     assert client.get("/api/assistant/history").status_code == 200
     assert client.post("/api/assistant/clear").status_code == 200
 
+    # Inline reference image upload endpoint for Dashboard AI Command bar
+    up = client.post("/api/assets/upload-image", files={"file": ("ref.png", b"\x89PNG\r\n\x1a\nfakepng", "image/png")})
+    assert up.status_code == 200
+    assert "image_path" in up.json()
+
     # Text-to-3D generation endpoint (CPU procedural fallback)
     g = client.post("/api/generate/text", json={"prompt": "Create a wooden table", "allow_procedural_fallback": True})
     assert g.status_code == 200

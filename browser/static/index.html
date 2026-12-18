@@ -3,62 +3,96 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RED AI CORE — 3D Creation & Blender Automation Studio</title>
+  <title>RED AI CORE — 3D Creation &amp; Blender 5.1 Automation</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <div class="hud-shell">
+    <!-- Left Sidebar -->
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-orb"></div>
-        <div>
-          <div class="brand-title">RED AI</div>
-          <div class="brand-sub">CORE STUDIO v1.0</div>
-        </div>
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <path d="M12 2.5L21 20H16.6L14.6 15.8H9.4L7.4 20H3L12 2.5Z" fill="#d92638"/>
+            <path d="M12 8.2L10.3 12.6H13.7L12 8.2Z" fill="#111318"/>
+          </svg>
+        </span>
+        <div class="brand-title">RED AI CORE</div>
       </div>
 
       <nav class="nav-list" id="navList">
-        <button class="nav-btn active" data-section="dashboard"><span>01</span> Dashboard</button>
-        <button class="nav-btn" data-section="text3d"><span>02</span> Text-to-3D</button>
-        <button class="nav-btn" data-section="image3d"><span>03</span> Image-to-3D</button>
-        <button class="nav-btn" data-section="preview"><span>04</span> 3D Preview</button>
-        <button class="nav-btn" data-section="materials"><span>05</span> Materials</button>
-        <button class="nav-btn" data-section="library"><span>06</span> Model Library</button>
-        <button class="nav-btn" data-section="blender"><span>07</span> Blender Control</button>
-        <button class="nav-btn" data-section="settings"><span>08</span> Settings</button>
-        <button class="nav-btn" data-section="gpu"><span>09</span> GPU Monitor</button>
-        <button class="nav-btn" data-section="logs"><span>10</span> Logs</button>
+        <button class="nav-btn active" data-section="dashboard">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 20v-6h5v6"/></svg>
+          Dashboard
+        </button>
+        <button class="nav-btn" data-section="text3d">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-4.5-4.5L7 20"/></svg>
+          Text-to-3D
+        </button>
+        <button class="nav-btn" data-section="image3d">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="5"/><path d="M12 3v3M5.5 6.5l2.2 2.2M18.5 6.5l-2.2 2.2M4 13h3M17 13h3"/></svg>
+          Image-to-3D
+        </button>
+        <button class="nav-btn" data-section="preview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8.5 16 12 10 15.5 10 8.5"/></svg>
+          3D Preview &amp; Export
+        </button>
+        <button class="nav-btn" data-section="materials">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 3 21 8 12 13 3 8 12 3"/><polyline points="3 12.5 12 17.5 21 12.5"/><polyline points="3 17 12 22 21 17"/></svg>
+          Materials
+        </button>
+        <button class="nav-btn" data-section="library">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><polyline points="3.3 8.2 12 13 20.7 8.2"/><line x1="12" y1="22" x2="12" y2="13"/></svg>
+          Model Library
+        </button>
+        <button class="nav-btn" data-section="blender">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><line x1="12" y1="2" x2="12" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/></svg>
+          Blender Control
+        </button>
+
+        <div class="nav-divider"></div>
+
+        <button class="nav-btn" data-section="gpu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="12" rx="2"/><rect x="8" y="10" width="8" height="4"/><path d="M8 6V3M16 6V3M8 21v-3M16 21v-3"/></svg>
+          GPU Monitor
+        </button>
+        <button class="nav-btn" data-section="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.74 0-1.25.4-1.51 1z"/></svg>
+          Settings
+        </button>
+        <button class="nav-btn" data-section="logs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+          Logs
+        </button>
       </nav>
 
-      <div class="sidebar-footer">
-        <div class="pill" id="envBadge">ENV: detecting...</div>
-        <div class="pill pill-blue" id="blenderBadge">BLENDER 5.1: checking...</div>
+      <!-- Bottom System Telemetry Card -->
+      <div class="system-card">
+        <div class="system-card-head">
+          <span class="status-dot green" id="sideReadyDot"></span>
+          <span id="sideReadyTitle">System Ready</span>
+        </div>
+        <div class="system-meta" id="sideGpuMeta">GPU: detecting...</div>
+        <div class="system-meta" id="sideVramMeta">VRAM / RAM: --</div>
+        <div class="system-meta" id="sideBlenderMeta">Blender: 5.1 • Engine: UE 5.8</div>
+        <div class="system-meta hidden" id="envBadge">ENV: local</div>
+        <div class="system-meta hidden" id="blenderBadge">BLENDER 5.1: checking</div>
       </div>
     </aside>
 
+    <!-- Main Studio Canvas -->
     <main class="main-area">
       <header class="topbar">
-        <div class="topbar-status">
-          <div class="metric-chip">
-            <span class="label">GPU</span>
-            <span class="val" id="topGpu">--</span>
-          </div>
-          <div class="metric-chip">
-            <span class="label">VRAM</span>
-            <span class="val" id="topVram">--</span>
-          </div>
-          <div class="metric-chip">
-            <span class="label">RAM</span>
-            <span class="val" id="topRam">--</span>
-          </div>
-          <div class="metric-chip">
-            <span class="label">ACTIVE MESH</span>
-            <span class="val" id="topMesh">None</span>
-          </div>
+        <div class="hero-brand">
+          <h1><span class="accent-red">RED</span> AI CORE</h1>
+          <p class="hero-sub">3D Creation &amp; Blender 5.1 Automation</p>
         </div>
-        <div class="topbar-actions">
-          <button class="btn-outline" id="btnRefreshHealth">Sync Diagnostics</button>
-          <button class="btn-neon-red" id="btnCreateBackup">Backup Session</button>
+        <div class="topbar-right">
+          <span class="status-pill"><span class="status-dot red" id="pillHunyuanDot"></span><span id="pillHunyuanText">Hunyuan3D-2.1</span></span>
+          <span class="status-pill"><span class="status-dot red" id="pillBlenderDot"></span><span id="pillBlenderText">Blender 5.1</span></span>
+          <span class="status-pill"><span class="status-dot green"></span>Unreal Engine 5.8</span>
+          <button class="utility-btn" id="btnRefreshHealth" title="Sync hardware and model status">Sync</button>
+          <button class="utility-btn" id="btnCreateBackup" title="Create verified workspace ZIP backup">Backup</button>
         </div>
       </header>
 
@@ -66,44 +100,145 @@
 
       <!-- 1. DASHBOARD -->
       <section class="panel active" id="sec-dashboard">
-        <div class="hero-grid">
-          <div class="card">
-            <h2>RED AI 3D Maker Assistant</h2>
-            <p class="muted">Describe a 3D model, refine geometry or PBR materials, audit topology, control Blender 5.1, or prepare Unreal Engine 5.8 exports.</p>
-            <div class="chat-feed" id="cmdChatFeed">
-              <div class="chat-msg assistant">RED AI Assistant ready. Try creating a futuristic military vehicle, building a mech robot, applying custom PBR materials, or inspecting an active mesh.</div>
+        <!-- 5 Quick Feature Cards -->
+        <div class="feature-strip">
+          <div class="feature-card active" data-feature-target="text3d">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5L20.5 7.4V16.6L12 21.5L3.5 16.6V7.4L12 2.5Z"/><path d="M12 21.5V12M12 12L20.5 7.4M12 12L3.5 7.4"/></svg>
+            <div class="feature-title">Text to 3D</div>
+            <div class="feature-desc">Create 3D models from text</div>
+          </div>
+          <div class="feature-card" data-feature-target="image3d">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-4.5-4.5L7 20"/></svg>
+            <div class="feature-title">Image to 3D</div>
+            <div class="feature-desc">Convert images to 3D</div>
+          </div>
+          <div class="feature-card" data-feature-target="preview">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/></svg>
+            <div class="feature-title">3D Preview</div>
+            <div class="feature-desc">View, edit &amp; export</div>
+          </div>
+          <div class="feature-card" data-feature-target="materials">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 3 21 8 12 13 3 8 12 3"/><polyline points="3 12.5 12 17.5 21 12.5"/><polyline points="3 17 12 22 21 17"/></svg>
+            <div class="feature-title">Materials</div>
+            <div class="feature-desc">PBR materials &amp; textures</div>
+          </div>
+          <div class="feature-card" data-feature-target="blender">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="5"/><path d="M12 3v3M5.5 6.5l2.2 2.2M18.5 6.5l-2.2 2.2M4 13h3M17 13h3"/></svg>
+            <div class="feature-title">Blender Control</div>
+            <div class="feature-desc">Automate Blender 5.1</div>
+          </div>
+        </div>
+
+        <!-- Prominent AI Command Section -->
+        <div class="command-panel">
+          <div class="command-head">
+            <div class="command-label">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2L12 2z"/></svg>
+              <span>AI Command</span>
             </div>
+            <select id="cmdModeSelect" class="mode-select" aria-label="Command execution mode">
+              <option value="assistant">RED AI Natural-Language Command</option>
+              <option value="text3d">Text-to-3D Pipeline</option>
+              <option value="inspect">Inspect Active Mesh</option>
+              <option value="blender">Translate Blender 5.1 Plan</option>
+            </select>
+          </div>
+
+          <div class="command-bar-row">
+            <div class="command-input-wrap">
+              <input id="cmdInput" type="text" placeholder="Create a futuristic military vehicle..." />
+              <span id="cmdAttachChip" class="attach-chip hidden">
+                <span id="cmdAttachName"></span>
+                <button type="button" id="btnCmdClearImg" title="Remove attached image">×</button>
+              </span>
+              <input id="cmdImageInput" type="file" accept=".png,.jpg,.jpeg,.webp" class="hidden" />
+              <button type="button" class="icon-well-btn" id="btnCmdAttachImg" title="Attach reference image for Image-to-3D">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-4.5-4.5L7 20"/></svg>
+              </button>
+            </div>
+            <button class="btn-primary" id="btnExecuteCmd">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              Execute Command
+            </button>
+          </div>
+
+          <div class="command-foot">
             <div class="row-actions" id="cmdSuggestions">
               <button class="chip-btn" type="button" data-prompt="Create a futuristic military vehicle">Military Vehicle</button>
               <button class="chip-btn" type="button" data-prompt="Build a sci-fi bipedal mech robot">Mech Robot</button>
               <button class="chip-btn" type="button" data-prompt="Inspect active mesh topology and UVs">Inspect Active Mesh</button>
+              <button class="chip-btn" type="button" data-prompt="What GPU models are ready right now?">Check GPU Status</button>
             </div>
-            <textarea id="cmdInput" rows="2" placeholder="Ask RED AI or command a 3D task..."></textarea>
             <div class="row-actions">
-              <button class="btn-neon-red" id="btnExecuteCmd">Send to AI</button>
-              <button class="btn-neon-blue" id="btnQuickText3D">Quick 3D</button>
-              <button class="btn-outline" id="btnAnalyzeCmd">Analyze Plan</button>
-            </div>
-            <details>
-              <summary class="muted" style="cursor:pointer;">Raw Plan &amp; Result JSON</summary>
-              <pre class="code-box" id="cmdPlanBox" style="margin-top:8px;">Awaiting instruction...</pre>
-            </details>
-          </div>
-
-          <div class="card glow-blue">
-            <h2>Large 3D Viewport</h2>
-            <canvas id="dashCanvas" class="viewport-canvas"></canvas>
-            <div class="viewport-bar">
-              <span id="dashMeshStats">No active mesh loaded</span>
-              <div class="row-actions">
-                <button class="btn-outline" id="btnDashWire">Wireframe</button>
-                <a class="btn-neon-blue hidden" id="btnDashDownload" target="_blank">Download GLB</a>
-              </div>
+              <button class="btn-outline" id="btnAnalyzeCmd" style="padding:5px 10px;font-size:0.74rem;">Analyze Plan</button>
+              <button class="btn-outline" id="btnQuickText3D" style="padding:5px 10px;font-size:0.74rem;">Direct 3D</button>
             </div>
           </div>
         </div>
 
-        <div class="stats-grid" id="dashCards"></div>
+        <!-- Two Clearly Separated Panels: 3D Viewport & Execution Plan & Output -->
+        <div class="workspace-split">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5L20.5 7.4V16.6L12 21.5L3.5 16.6V7.4L12 2.5Z"/><path d="M12 21.5V12M12 12L20.5 7.4M12 12L3.5 7.4"/></svg>
+                <span>3D Viewport</span>
+              </div>
+              <div class="toolbar-group">
+                <button class="icon-tool" id="btnDashWire" title="Toggle wireframe overlay">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2.5L20.5 7.4V16.6L12 21.5L3.5 16.6V7.4L12 2.5Z"/><path d="M12 2.5V21.5M3.5 7.4L20.5 16.6M20.5 7.4L3.5 16.6"/></svg>
+                </button>
+                <button class="icon-tool" id="btnDashReset" title="Reset camera framing">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/><circle cx="12" cy="12" r="2.2"/></svg>
+                </button>
+                <button class="icon-tool" id="btnDashExpand" title="Toggle tall viewport">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="viewport-stage" id="dashViewportStage">
+              <canvas id="dashCanvas" class="viewport-canvas"></canvas>
+              <div class="viewport-overlay" id="dashViewportEmpty">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5L20.5 7.4V16.6L12 21.5L3.5 16.6V7.4L12 2.5Z"/><path d="M12 21.5V12M12 12L20.5 7.4M12 12L3.5 7.4"/></svg>
+                <div class="empty-title">No model loaded</div>
+                <div class="empty-sub">Run a command to generate a 3D model</div>
+              </div>
+            </div>
+
+            <div class="viewport-bar">
+              <span id="dashMeshStats">Orbit: Drag • Zoom: Scroll</span>
+              <a class="btn-secondary hidden" id="btnDashDownload" target="_blank" style="padding:5px 11px;font-size:0.74rem;">Download GLB</a>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/><line x1="14" y1="4" x2="10" y2="20"/></svg>
+                <span>Execution Plan &amp; Output</span>
+              </div>
+              <div class="seg-switch">
+                <button type="button" class="seg-btn active" id="btnOutSummary">Assistant &amp; Plan</button>
+                <button type="button" class="seg-btn" id="btnOutJson">Raw JSON</button>
+              </div>
+            </div>
+
+            <div class="output-stage">
+              <div id="outEmptyState" class="empty-state">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/><line x1="14" y1="4" x2="10" y2="20"/></svg>
+                <div class="empty-title">No execution yet</div>
+                <div class="empty-sub">The plan and logs will appear here after running a command.</div>
+              </div>
+              <div id="outSummaryView" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+                <div id="assistantReplyBox" class="assistant-reply"></div>
+                <div id="executionStepsBox" class="step-list"></div>
+                <img id="assistantRefThumb" class="thumb-preview hidden" alt="Generated concept reference" />
+              </div>
+              <pre class="code-box hidden" id="cmdPlanBox" style="max-height:none;flex:1;">Awaiting instruction...</pre>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- 2. TEXT-TO-3D -->
@@ -111,27 +246,30 @@
         <div class="split-grid">
           <div class="card">
             <h2>Text-to-3D Generation</h2>
-            <p class="muted">Uses staged Text-to-Image -> Hunyuan3D-2.1 on CUDA GPU, or explicit parametric fallback on CPU.</p>
+            <p class="muted">Enhanced studio Text-to-Image → Hunyuan3D-2.1 pipeline on GPU, or parametric 3D maker fallback on CPU.</p>
             <label>Object Prompt</label>
             <textarea id="t23dPrompt" rows="3" placeholder="Create a futuristic military vehicle"></textarea>
             <div class="form-row">
               <div><label>Style</label><input id="t23dStyle" value="realistic" /></div>
-              <div><label>Steps</label><input id="t23dSteps" type="number" value="30" min="10" max="60" /></div>
+              <div><label>Steps</label><input id="t23dSteps" type="number" value="25" min="10" max="60" /></div>
             </div>
             <div class="form-row">
               <div><label>Octree Resolution</label><input id="t23dOctree" type="number" value="256" step="64" min="128" max="384" /></div>
               <div><label>Seed</label><input id="t23dSeed" type="number" value="1234" /></div>
             </div>
+            <label class="checkbox-row"><input type="checkbox" id="t23dEnhance" checked /> AI-enhance prompt for single-object 3D studio render</label>
             <label class="checkbox-row"><input type="checkbox" id="t23dFallback" checked /> Allow CPU parametric fallback when GPU/T2I weights unavailable</label>
-            <button class="btn-neon-red" id="btnRunText3D">Start Text-to-3D</button>
-            <pre class="code-box" id="t23dResult"></pre>
+            <button class="btn-primary" id="btnRunText3D">Generate 3D Model</button>
+            <pre class="code-box" id="t23dResult">Ready.</pre>
           </div>
-          <div class="card glow-blue">
-            <h2>Generated 3D Preview</h2>
-            <canvas id="t23dCanvas" class="viewport-canvas"></canvas>
+          <div class="card">
+            <div class="card-head">
+              <h2>Generated 3D Preview</h2>
+              <a class="btn-secondary hidden" id="t23dDownload" target="_blank">Download GLB</a>
+            </div>
+            <canvas id="t23dCanvas" class="viewport-canvas" style="height:400px;"></canvas>
             <div class="viewport-bar">
-              <span id="t23dStats">Ready</span>
-              <a class="btn-neon-blue hidden" id="t23dDownload" target="_blank">Download GLB</a>
+              <span id="t23dStats">Orbit: Drag • Zoom: Scroll</span>
             </div>
           </div>
         </div>
@@ -141,47 +279,47 @@
       <section class="panel" id="sec-image3d">
         <div class="split-grid">
           <div class="card">
-            <h2>Image-to-3D (Tencent Hunyuan3D-2.1)</h2>
-            <p class="muted">Reuses existing Kaggle dataset weights (`/kaggle/input/.../hunyuan3d-dit-v2-1`). Lazy-loaded only on generation.</p>
+            <h2>Image-to-3D (Hunyuan3D-2.1)</h2>
+            <p class="muted">Reuses Kaggle dataset shape weights with automatic studio matte cleanup and center framing.</p>
             <label>Upload Reference Image (PNG / JPG / WEBP)</label>
             <input type="file" id="i23dFile" accept=".png,.jpg,.jpeg,.webp" />
             <div class="form-row">
-              <div><label>Steps</label><input id="i23dSteps" type="number" value="30" min="10" max="60" /></div>
+              <div><label>Steps</label><input id="i23dSteps" type="number" value="25" min="10" max="60" /></div>
               <div><label>Guidance</label><input id="i23dGuidance" type="number" value="5.0" step="0.5" /></div>
             </div>
             <div class="form-row">
               <div><label>Octree Resolution</label><input id="i23dOctree" type="number" value="256" step="64" /></div>
               <div><label>Seed</label><input id="i23dSeed" type="number" value="1234" /></div>
             </div>
-            <label class="checkbox-row"><input type="checkbox" id="i23dRembg" checked /> Remove background if RGB</label>
-            <label class="checkbox-row"><input type="checkbox" id="i23dProjColor" checked /> Project input image colors (fast preview)</label>
-            <button class="btn-neon-red" id="btnRunImage3D">Generate from Image</button>
-            <pre class="code-box" id="i23dResult"></pre>
+            <label class="checkbox-row"><input type="checkbox" id="i23dRembg" checked /> Isolate subject foreground (studio matte / rembg)</label>
+            <label class="checkbox-row"><input type="checkbox" id="i23dProjColor" checked /> Project input image split-atlas colors</label>
+            <button class="btn-primary" id="btnRunImage3D">Generate from Image</button>
+            <pre class="code-box" id="i23dResult">Upload a reference image to generate.</pre>
           </div>
-          <div class="card glow-blue">
+          <div class="card">
             <h2>Hunyuan3D Shape Preview</h2>
-            <canvas id="i23dCanvas" class="viewport-canvas"></canvas>
+            <canvas id="i23dCanvas" class="viewport-canvas" style="height:430px;"></canvas>
           </div>
         </div>
       </section>
 
-      <!-- 4. 3D PREVIEW & GEOMETRY -->
+      <!-- 4. 3D PREVIEW & EXPORT -->
       <section class="panel" id="sec-preview">
-        <div class="card glow-blue">
+        <div class="card">
           <div class="panel-head">
-            <h2>Full 3D Inspection & Geometry Processing</h2>
+            <h2>3D Inspection, Repair &amp; Unreal Engine 5.8 Export</h2>
             <div class="row-actions">
-              <button class="btn-outline" id="btnGeoRepair">Repair, Clean & Unwrap UVs</button>
-              <button class="btn-outline" id="btnGeoOptimize">Optimize / Decimate</button>
-              <button class="btn-neon-red" id="btnUnrealExport">Prepare Unreal Engine 5.8 Export</button>
+              <button class="btn-secondary" id="btnGeoRepair">Repair &amp; Unwrap UVs</button>
+              <button class="btn-secondary" id="btnGeoOptimize">Optimize (15k Faces)</button>
+              <button class="btn-primary" id="btnUnrealExport">Prepare Unreal Engine 5.8</button>
             </div>
           </div>
           <canvas id="mainPreviewCanvas" class="viewport-canvas viewport-lg"></canvas>
           <div class="viewport-bar">
-            <span id="mainPreviewInfo">Orbit: Left Drag | Zoom: Wheel</span>
-            <a class="btn-neon-blue hidden" id="mainPreviewDownload" target="_blank">Download Active Asset</a>
+            <span id="mainPreviewInfo">Orbit: Left Drag | Zoom: Scroll</span>
+            <a class="btn-secondary hidden" id="mainPreviewDownload" target="_blank">Download Active Asset</a>
           </div>
-          <pre class="code-box" id="geoOutputBox">Run geometry inspection or Unreal 5.8 validation to view mesh report.</pre>
+          <pre class="code-box" id="geoOutputBox">Run geometry inspection or Unreal 5.8 validation to view report.</pre>
         </div>
       </section>
 
@@ -189,25 +327,25 @@
       <section class="panel" id="sec-materials">
         <div class="split-grid">
           <div class="card">
-            <h2>PBR Material & Texture Engine</h2>
-            <p class="muted">Supports Hunyuan3D-Paint (when VRAM/extensions ready) and UV-aware procedural PBR map packing (Albedo, Roughness, Metallic, Normal, AO).</p>
+            <h2>PBR Material &amp; Texture Engine</h2>
+            <p class="muted">Prompt-adaptive PBR synthesis (Albedo, Roughness, Metallic, Normal, AO packed to GLB) and Hunyuan3D-Paint when available.</p>
             <label>Target Mesh Path</label>
-            <input id="matMeshPath" placeholder="Uses active mesh automatically if populated" />
+            <input id="matMeshPath" placeholder="Uses active mesh automatically" />
             <label>Material Preset</label>
             <select id="matPreset"></select>
-            <label>Material Prompt</label>
-            <input id="matPrompt" placeholder="e.g. weathered military armor with scratches" />
+            <label>Material Color / Wear Prompt</label>
+            <input id="matPrompt" placeholder="e.g. dark red scratched military armor" />
             <label>Texture Resolution</label>
             <select id="matResolution">
               <option value="512">512 x 512 (Fast)</option>
-              <option value="1024">1024 x 1024 (Standard)</option>
+              <option value="1024" selected>1024 x 1024 (Standard)</option>
             </select>
-            <button class="btn-neon-red" id="btnApplyMaterial">Generate & Pack PBR GLB</button>
-            <pre class="code-box" id="matResultBox"></pre>
+            <button class="btn-primary" id="btnApplyMaterial">Apply PBR Material</button>
+            <pre class="code-box" id="matResultBox">Select or generate a mesh to apply materials.</pre>
           </div>
-          <div class="card glow-blue">
-            <h2>Hunyuan3D-Paint Status & Presets</h2>
-            <pre class="code-box" id="paintStatusBox"></pre>
+          <div class="card">
+            <h2>Hunyuan3D-Paint Status &amp; Presets</h2>
+            <pre class="code-box" id="paintStatusBox" style="max-height:460px;"></pre>
           </div>
         </div>
       </section>
@@ -216,10 +354,10 @@
       <section class="panel" id="sec-library">
         <div class="card">
           <div class="panel-head">
-            <h2>Model Library & Traceable Metadata</h2>
+            <h2>Model Library &amp; Traceable Metadata</h2>
             <div class="row-actions">
-              <input id="libSearch" placeholder="Search assets..." />
-              <button class="btn-neon-blue" id="btnLibRefresh">Search</button>
+              <input id="libSearch" placeholder="Search assets..." style="width:220px;" />
+              <button class="btn-secondary" id="btnLibRefresh">Search</button>
             </div>
           </div>
           <div id="libraryGrid" class="library-grid"></div>
@@ -230,21 +368,21 @@
       <section class="panel" id="sec-blender">
         <div class="split-grid">
           <div class="card">
-            <h2>Blender 5.1 Intelligence & Controller</h2>
-            <p class="muted">Translates instructions into allowlisted Blender 5.1 operations. No arbitrary shell/OS execution allowed.</p>
+            <h2>Blender 5.1 Intelligence &amp; Controller</h2>
+            <p class="muted">Allowlisted bpy automation (primitives, wooden table, barrels/pillars/archways, PBR nodes, UVs, lighting, FBX export).</p>
             <label>Blender Instruction</label>
-            <textarea id="blenderPrompt" rows="3" placeholder="Make a realistic wooden table / Add a camera / Create lighting / Unwrap the UVs / Prepare this asset for Unreal Engine"></textarea>
+            <textarea id="blenderPrompt" rows="3" placeholder="Make a realistic wooden table / Create a wooden barrel and scale by 2x / Add a camera and lighting"></textarea>
             <div class="row-actions">
-              <button class="btn-neon-blue" id="btnBlenderPlan">Translate Plan</button>
-              <button class="btn-neon-red" id="btnBlenderExec">Execute / Export Bundle</button>
+              <button class="btn-secondary" id="btnBlenderPlan">Translate Plan</button>
+              <button class="btn-primary" id="btnBlenderExec">Execute / Export Bundle</button>
             </div>
-            <label class="checkbox-row"><input type="checkbox" id="blenderLiveExec" /> Execute on live Blender 5.1 bridge (uncheck to export instruction bundle)</label>
+            <label class="checkbox-row"><input type="checkbox" id="blenderLiveExec" /> Execute on live Blender 5.1 bridge</label>
             <label class="checkbox-row"><input type="checkbox" id="blenderConfirmDestructive" /> Confirm destructive scene actions (delete/clear)</label>
             <pre class="code-box" id="blenderOutput"></pre>
           </div>
-          <div class="card glow-blue">
+          <div class="card">
             <h2>Blender 5.1 Bridge Diagnostics</h2>
-            <pre class="code-box" id="blenderStatusBox"></pre>
+            <pre class="code-box" id="blenderStatusBox" style="max-height:460px;"></pre>
           </div>
         </div>
       </section>
@@ -253,10 +391,10 @@
       <section class="panel" id="sec-settings">
         <div class="card">
           <div class="panel-head">
-            <h2>Settings & Session Backup</h2>
+            <h2>Settings &amp; Configuration</h2>
             <div class="row-actions">
-              <button class="btn-outline" id="btnReloadSettings">Reload</button>
-              <button class="btn-neon-red" id="btnSaveSettings">Save Settings</button>
+              <button class="btn-secondary" id="btnReloadSettings">Reload</button>
+              <button class="btn-primary" id="btnSaveSettings">Save Settings</button>
             </div>
           </div>
           <div class="form-row">
@@ -279,8 +417,8 @@
       <section class="panel" id="sec-gpu">
         <div class="card">
           <div class="panel-head">
-            <h2>GPU, Memory, Storage & Loaded Models</h2>
-            <button class="btn-neon-blue" id="btnGpuRefresh">Refresh Telemetry</button>
+            <h2>GPU, Memory, Storage &amp; Bridge Telemetry</h2>
+            <button class="btn-secondary" id="btnGpuRefresh">Refresh Telemetry</button>
           </div>
           <div id="gpuVisualGrid" class="stats-grid"></div>
         </div>
@@ -290,10 +428,10 @@
       <section class="panel" id="sec-logs">
         <div class="card">
           <div class="panel-head">
-            <h2>RED AI System Logs & Events</h2>
-            <button class="btn-neon-blue" id="btnLogsRefresh">Refresh Logs</button>
+            <h2>System Logs &amp; Audit Trail</h2>
+            <button class="btn-secondary" id="btnLogsRefresh">Refresh Logs</button>
           </div>
-          <div id="logsVisualBox" class="code-box"></div>
+          <div id="logsVisualBox" class="code-box" style="max-height:520px;"></div>
         </div>
       </section>
     </main>

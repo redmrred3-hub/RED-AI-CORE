@@ -1,10 +1,13 @@
 const state = {
   activeMeshPath: null,
+  attachedImagePath: null,
   viewports: {},
+  outputTab: "summary",
 };
 
 function showAlert(msg) {
   const el = document.getElementById("alertBanner");
+  if (!el) return;
   el.textContent = msg;
   el.classList.remove("hidden");
   setTimeout(() => el.classList.add("hidden"), 7000);
@@ -21,57 +24,6 @@ async function api(url, opts = {}) {
   return data;
 }
 
-function setActiveMesh(meshPath) {
-  if (!meshPath) return;
-  state.activeMeshPath = meshPath;
-  document.getElementById("topMesh").textContent = meshPath.split(/[\\/]/).pop();
-  document.getElementById("matMeshPath").value = meshPath;
-  const dlUrl = `/api/files/download?path=${encodeURIComponent(meshPath)}`;
-  for (const id of ["btnDashDownload", "t23dDownload", "mainPreviewDownload"]) {
-    const a = document.getElementById(id);
-    a.href = dlUrl;
-    a.classList.remove("hidden");
-  }
-  if (meshPath.toLowerCase().endsWith(".glb")) {
-    Object.values(state.viewports).forEach((vp) => vp.loadGLB(dlUrl).then((stats) => {
-      document.getElementById("dashMeshStats").textContent = `${stats.vertices} verts / ${stats.triangles} tris`;
-      document.getElementById("mainPreviewInfo").textContent = `Loaded ${meshPath} (${stats.vertices} verts, ${stats.triangles} tris)`;
-    }).catch(() => {}));
-  }
-}
-
-async function refreshHealth() {
-  const h = await api("/api/health");
-  document.getElementById("envBadge").textContent = `ENV: ${h.environment.toUpperCase()}`;
-  document.getElementById("blenderBadge").textContent = `BLENDER 5.1: ${h.blender.bridge_connected ? "LIVE" : (h.blender.blender_detected ? "DETECTED" : "OFFLINE")}`;
-  document.getElementById("topGpu").textContent = h.hardware.gpu.primary_gpu || "CPU Only";
-  document.getElementById("topVram").textContent = `${h.hardware.gpu.free_vram_gb || 0} / ${h.hardware.gpu.total_vram_gb || 0} GB`;
-  document.getElementById("topRam").textContent = `${h.hardware.memory.ram_available_gb} / ${h.hardware.memory.ram_total_gb} GB`;
-  const gpuGrid = document.getElementById("gpuVisualGrid");
-  if (gpuGrid) {
-    const tiles = [
-      ["Primary GPU", h.hardware.gpu.primary_gpu || "CPU Only"],
-      ["CUDA Active", String(h.hardware.gpu.cuda_available)],
-      ["VRAM Free / Total", `${h.hardware.gpu.free_vram_gb || 0} / ${h.hardware.gpu.total_vram_gb || 0} GB`],
-      ["RAM Free / Total", `${h.hardware.memory.ram_available_gb} / ${h.hardware.memory.ram_total_gb} GB`],
-      ["Workspace Disk", `${h.hardware.disk.workspace_used_gb} GB`],
-      ["Blender 5.1", h.blender.bridge_connected ? "LIVE" : (h.blender.blender_detected ? "Detected" : "Offline")],
-    ];
-    gpuGrid.innerHTML = tiles.map(([k, v]) => `<div class="stat-tile"><span class="muted">${escapeHtml(k)}</span><strong>${escapeHtml(v)}</strong></div>`).join("");
-  }
-  document.getElementById("blenderStatusBox").textContent = JSON.stringify(h.blender, null, 2);
-
-  const cards = [
-    ["Environment", h.environment.toUpperCase()],
-    ["Primary GPU", h.hardware.gpu.primary_gpu || "None"],
-    ["CUDA Available", String(h.hardware.gpu.cuda_available)],
-    ["Workspace Used", `${h.hardware.disk.workspace_used_gb} GB`],
-  ];
-  document.getElementById("dashCards").innerHTML = cards.map(([k, v]) =>
-    `<div class="stat-tile"><span class="muted">${k}</span><strong>${v}</strong></div>`
-  ).join("");
-}
-
 function escapeHtml(text) {
   return String(text ?? "")
     .replace(/&/g, "&amp;")
@@ -79,6 +31,129 @@ function escapeHtml(text) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function switchSection(sectionId) {
+  document.querySelectorAll(".nav-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.section === sectionId);
+  });
+  document.querySelectorAll(".panel").forEach((p) => {
+    p.classList.toggle("active", p.id === `sec-${sectionId}`);
+  });
+  document.querySelectorAll(".feature-card").forEach((fc) => {
+    fc.classList.toggle("active", fc.dataset.featureTarget === sectionId || (sectionId === "dashboard" && fc.dataset.featureTarget === "text3d"));
+  });
+  Object.values(state.viewports).forEach((v) => v.render());
+}
+
+function setActiveMesh(meshPath) {
+  if (!meshPath) return;
+  state.activeMeshPath = meshPath;
+  const matInput = document.getElementById("matMeshPath");
+  if (matInput) matInput.value = meshPath;
+
+  const emptyEl = document.getElementById("dashViewportEmpty");
+  if (emptyEl) emptyEl.classList.add("hidden");
+
+  const dlUrl = `/api/files/download?path=${encodeURIComponent(meshPath)}`;
+  for (const id of ["btnDashDownload", "t23dDownload", "mainPreviewDownload"]) {
+    const a = document.getElementById(id);
+    if (a) {
+      a.href = dlUrl;
+      a.classList.remove("hidden");
+    }
+  }
+  if (meshPath.toLowerCase().endsWith(".glb")) {
+    Object.values(state.viewports).forEach((vp) => vp.loadGLB(dlUrl).then((stats) => {
+      const name = meshPath.split(/[\\/]/).pop();
+      document.getElementById("dashMeshStats").textContent = `${name} • ${stats.vertices} verts / ${stats.triangles} tris`;
+      document.getElementById("t23dStats").textContent = `${name} • ${stats.vertices} verts / ${stats.triangles} tris`;
+      document.getElementById("mainPreviewInfo").textContent = `Loaded ${meshPath} (${stats.vertices} verts, ${stats.triangles} tris)`;
+    }).catch(() => {}));
+  }
+}
+
+function setOutputTab(mode) {
+  state.outputTab = mode;
+  document.getElementById("btnOutSummary").classList.toggle("active", mode === "summary");
+  document.getElementById("btnOutJson").classList.toggle("active", mode === "json");
+  const hasOutput = !document.getElementById("outEmptyState").classList.contains("hidden");
+  if (hasOutput) return;
+  document.getElementById("outSummaryView").classList.toggle("hidden", mode !== "summary");
+  document.getElementById("cmdPlanBox").classList.toggle("hidden", mode !== "json");
+}
+
+function renderExecutionOutput(res) {
+  document.getElementById("outEmptyState").classList.add("hidden");
+  document.getElementById("cmdPlanBox").textContent = JSON.stringify(res, null, 2);
+
+  const replyEl = document.getElementById("assistantReplyBox");
+  const plan = res.plan || res;
+  replyEl.textContent = res.assistant_reply || (res.message || `Analyzed '${plan.task_type || "command"}': ${plan.selected_model || "ready"}`);
+
+  const stepsEl = document.getElementById("executionStepsBox");
+  const steps = plan.execution_plan || [];
+  stepsEl.innerHTML = steps.map((s) =>
+    `<div class="step-row"><span>${escapeHtml(s.stage)}</span><span class="badge-ok">executed</span></div>`
+  ).join("");
+
+  const thumb = document.getElementById("assistantRefThumb");
+  const refPath = (res.generation && res.generation.reference_image) || (plan.resolved_inputs && plan.resolved_inputs.image_path);
+  if (refPath) {
+    thumb.src = `/api/files/download?path=${encodeURIComponent(refPath)}`;
+    thumb.classList.remove("hidden");
+  } else {
+    thumb.classList.add("hidden");
+  }
+
+  if (Array.isArray(res.suggestions) && res.suggestions.length) {
+    const sugWrap = document.getElementById("cmdSuggestions");
+    sugWrap.innerHTML = res.suggestions.map((s) => `<button class="chip-btn" type="button" data-prompt="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join("");
+    sugWrap.querySelectorAll(".chip-btn").forEach((b) => {
+      b.onclick = () => { document.getElementById("cmdInput").value = b.dataset.prompt; };
+    });
+  }
+
+  setOutputTab(state.outputTab);
+}
+
+async function refreshHealth() {
+  const h = await api("/api/health");
+  const env = String(h.environment || "local").toUpperCase();
+  const gpuName = h.hardware.gpu.primary_gpu || "CPU Only";
+  const vramFree = h.hardware.gpu.free_vram_gb || 0;
+  const vramTotal = h.hardware.gpu.total_vram_gb || 0;
+
+  document.getElementById("envBadge").textContent = `ENV: ${env}`;
+  document.getElementById("blenderBadge").textContent = `BLENDER 5.1: ${h.blender.bridge_connected ? "LIVE" : (h.blender.blender_detected ? "DETECTED" : "OFFLINE")}`;
+  document.getElementById("sideGpuMeta").textContent = `GPU: ${gpuName}`;
+  document.getElementById("sideVramMeta").textContent = vramTotal
+    ? `VRAM: ${vramFree}/${vramTotal} GB`
+    : `RAM: ${h.hardware.memory.ram_available_gb}/${h.hardware.memory.ram_total_gb} GB`;
+  document.getElementById("sideBlenderMeta").textContent = `Blender: ${h.blender.bridge_connected ? "Live" : (h.blender.blender_detected ? "5.1 Ready" : "Offline")} • UE 5.8`;
+
+  const blDot = document.getElementById("pillBlenderDot");
+  blDot.className = `status-dot ${h.blender.bridge_connected ? "green" : (h.blender.blender_detected ? "amber" : "red")}`;
+
+  const d = await api("/api/diagnostics").catch(() => null);
+  if (d) {
+    const hyReady = Boolean(d.shape_checkpoint_exists && h.hardware.gpu.cuda_available);
+    document.getElementById("pillHunyuanDot").className = `status-dot ${hyReady ? "green" : (d.shape_checkpoint_exists ? "amber" : "red")}`;
+  }
+
+  const gpuGrid = document.getElementById("gpuVisualGrid");
+  if (gpuGrid) {
+    const tiles = [
+      ["Primary GPU", gpuName],
+      ["CUDA Active", String(h.hardware.gpu.cuda_available)],
+      ["VRAM Free / Total", `${vramFree} / ${vramTotal} GB`],
+      ["RAM Free / Total", `${h.hardware.memory.ram_available_gb} / ${h.hardware.memory.ram_total_gb} GB`],
+      ["Workspace Disk", `${h.hardware.disk.workspace_used_gb} GB`],
+      ["Blender 5.1", h.blender.bridge_connected ? "LIVE" : (h.blender.blender_detected ? "Detected" : "Offline")],
+    ];
+    gpuGrid.innerHTML = tiles.map(([k, v]) => `<div class="stat-tile"><span class="muted">${escapeHtml(k)}</span><strong>${escapeHtml(v)}</strong></div>`).join("");
+  }
+  document.getElementById("blenderStatusBox").textContent = JSON.stringify(h.blender, null, 2);
 }
 
 async function refreshLibrary() {
@@ -94,14 +169,17 @@ async function refreshLibrary() {
       <strong>${escapeHtml(a.name)}</strong>
       <span class="muted">${escapeHtml(a.source_type)}</span>
       <span class="muted">${escapeHtml(a.prompt || "")}</span>
-      <div class="row-actions">
-        <button class="btn-outline" data-preview-path="${escapeHtml(a.mesh_path)}">Preview</button>
-        <a class="btn-neon-blue" href="/api/files/download?path=${encodeURIComponent(a.mesh_path)}" target="_blank">Download</a>
+      <div class="row-actions" style="margin-top:4px;">
+        <button class="btn-outline" data-preview-path="${escapeHtml(a.mesh_path)}" style="padding:5px 10px;font-size:0.74rem;">Preview</button>
+        <a class="btn-secondary" href="/api/files/download?path=${encodeURIComponent(a.mesh_path)}" target="_blank" style="padding:5px 10px;font-size:0.74rem;">Download</a>
       </div>
     </div>
   `).join("");
   grid.querySelectorAll("[data-preview-path]").forEach((btn) => {
-    btn.addEventListener("click", () => setActiveMesh(btn.getAttribute("data-preview-path")));
+    btn.addEventListener("click", () => {
+      setActiveMesh(btn.getAttribute("data-preview-path"));
+      switchSection("dashboard");
+    });
   });
 }
 
@@ -120,14 +198,48 @@ async function refreshPresetsAndLogs() {
   }
 
   const cfg = await api("/api/settings");
-  if (document.getElementById("setSteps")) {
-    document.getElementById("setSteps").value = cfg.generation?.default_steps ?? 25;
-    document.getElementById("setGuidance").value = cfg.generation?.default_guidance ?? 5.0;
-    document.getElementById("setOctree").value = String(cfg.generation?.default_octree_resolution ?? 256);
-    document.getElementById("setFaces").value = cfg.geometry?.target_max_faces ?? 100000;
-    document.getElementById("setUeScale").value = cfg.unreal?.unit_scale_cm ?? 100;
-    document.getElementById("setBlenderExe").value = cfg.blender?.executable_path ?? "";
+  document.getElementById("setSteps").value = cfg.generation?.default_steps ?? 25;
+  document.getElementById("setGuidance").value = cfg.generation?.default_guidance ?? 5.0;
+  document.getElementById("setOctree").value = String(cfg.generation?.default_octree_resolution ?? 256);
+  document.getElementById("setFaces").value = cfg.geometry?.target_max_faces ?? 100000;
+  document.getElementById("setUeScale").value = cfg.unreal?.unit_scale_cm ?? 100;
+  document.getElementById("setBlenderExe").value = cfg.blender?.executable_path ?? "";
+}
+
+async function runDashboardCommand() {
+  const mode = document.getElementById("cmdModeSelect").value;
+  const prompt = document.getElementById("cmdInput").value.trim();
+
+  if (mode === "text3d") {
+    const res = await api("/api/generate/text", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: prompt || "Create a futuristic military vehicle", allow_procedural_fallback: true }),
+    });
+    renderExecutionOutput({ plan: { task_type: "text_to_3d", selected_model: res.engine, execution_plan: [{ stage: "text_to_3d" }] }, generation: res, assistant_reply: res.message });
+    setActiveMesh(res.glb_path || res.mesh_path);
+    refreshLibrary();
+    return;
   }
+
+  const effPrompt = mode === "inspect" ? (prompt || "Inspect active mesh topology and UVs")
+    : mode === "blender" ? (prompt.includes("blender") ? prompt : `Open Blender and ${prompt || "inspect scene"}`)
+    : prompt;
+
+  const res = await api("/api/assistant/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      prompt: effPrompt,
+      image_path: state.attachedImagePath,
+      mesh_path: state.activeMeshPath,
+      allow_procedural_fallback: true,
+    }),
+  });
+  renderExecutionOutput(res);
+  const outMesh = res.active_mesh_path || (res.generation && (res.generation.glb_path || res.generation.mesh_path)) || (res.geometry && res.geometry.mesh_path) || (res.texture && res.texture.glb_path);
+  if (outMesh) setActiveMesh(outMesh);
+  refreshLibrary();
 }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -137,20 +249,84 @@ window.addEventListener("DOMContentLoaded", () => {
   state.viewports.main = new RedAIViewport(document.getElementById("mainPreviewCanvas"));
 
   document.querySelectorAll(".nav-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
-      btn.classList.add("active");
-      document.getElementById(`sec-${btn.dataset.section}`).classList.add("active");
-      Object.values(state.viewports).forEach((v) => v.render());
-    });
+    btn.addEventListener("click", () => switchSection(btn.dataset.section));
   });
+
+  document.querySelectorAll(".feature-card").forEach((card) => {
+    card.addEventListener("click", () => switchSection(card.dataset.featureTarget));
+  });
+
+  document.getElementById("btnOutSummary").onclick = () => setOutputTab("summary");
+  document.getElementById("btnOutJson").onclick = () => setOutputTab("json");
+
+  document.querySelectorAll("#cmdSuggestions .chip-btn").forEach((b) => {
+    b.onclick = () => { document.getElementById("cmdInput").value = b.dataset.prompt; };
+  });
+
+  document.getElementById("btnCmdAttachImg").onclick = () => document.getElementById("cmdImageInput").click();
+  document.getElementById("cmdImageInput").onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    const uploaded = await api("/api/assets/upload-image", { method: "POST", body: fd });
+    state.attachedImagePath = uploaded.image_path;
+    document.getElementById("cmdAttachName").textContent = uploaded.filename;
+    document.getElementById("cmdAttachChip").classList.remove("hidden");
+  };
+  document.getElementById("btnCmdClearImg").onclick = () => {
+    state.attachedImagePath = null;
+    document.getElementById("cmdImageInput").value = "";
+    document.getElementById("cmdAttachChip").classList.add("hidden");
+  };
+
+  document.getElementById("btnExecuteCmd").onclick = runDashboardCommand;
+  document.getElementById("cmdInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") runDashboardCommand();
+  });
+
+  document.getElementById("btnAnalyzeCmd").onclick = async () => {
+    const prompt = document.getElementById("cmdInput").value;
+    const plan = await api("/api/understand", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, image_path: state.attachedImagePath, mesh_path: state.activeMeshPath }),
+    });
+    renderExecutionOutput({ plan, assistant_reply: `Planned task '${plan.task_type}' via ${plan.selected_model}. Enhanced prompt: ${plan.enhanced_prompt || "-"}` });
+  };
+
+  document.getElementById("btnQuickText3D").onclick = async () => {
+    const prompt = document.getElementById("cmdInput").value || "Create a futuristic military vehicle";
+    const res = await api("/api/generate/text", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, allow_procedural_fallback: true }),
+    });
+    renderExecutionOutput({ plan: { task_type: "text_to_3d", selected_model: res.engine, execution_plan: [{ stage: "text_to_3d" }] }, generation: res, assistant_reply: res.message });
+    setActiveMesh(res.glb_path || res.mesh_path);
+    refreshLibrary();
+  };
+
+  document.getElementById("btnDashWire").onclick = () => {
+    const next = !state.viewports.dash.wireframe;
+    state.viewports.dash.wireframe = next;
+    state.viewports.main.wireframe = next;
+    document.getElementById("btnDashWire").classList.toggle("active", next);
+    state.viewports.dash.render();
+    state.viewports.main.render();
+  };
+  document.getElementById("btnDashReset").onclick = () => state.viewports.dash.resetView();
+  document.getElementById("btnDashExpand").onclick = () => {
+    document.getElementById("dashViewportStage").classList.toggle("viewport-expanded");
+    state.viewports.dash.render();
+  };
 
   document.getElementById("btnRefreshHealth").onclick = refreshHealth;
   document.getElementById("btnGpuRefresh").onclick = refreshHealth;
   document.getElementById("btnLibRefresh").onclick = refreshLibrary;
   document.getElementById("btnLogsRefresh").onclick = refreshPresetsAndLogs;
   document.getElementById("btnReloadSettings").onclick = refreshPresetsAndLogs;
+
   document.getElementById("btnSaveSettings").onclick = async () => {
     const res = await api("/api/settings", {
       method: "POST",
@@ -171,72 +347,9 @@ window.addEventListener("DOMContentLoaded", () => {
     st.classList.remove("hidden");
   };
 
-  document.getElementById("btnDashWire").onclick = () => {
-    state.viewports.dash.wireframe = !state.viewports.dash.wireframe;
-    state.viewports.main.wireframe = state.viewports.dash.wireframe;
-    state.viewports.dash.render();
-    state.viewports.main.render();
-  };
-
   document.getElementById("btnCreateBackup").onclick = async () => {
     const res = await api("/api/storage/backup", { method: "POST" });
     showAlert(`Backup verified: ${res.backup_path} (${res.file_count} files)`);
-  };
-
-  const renderChatFeed = (messages, suggestions) => {
-    const feed = document.getElementById("cmdChatFeed");
-    if (feed && Array.isArray(messages) && messages.length) {
-      feed.innerHTML = messages.map((m) => `<div class="chat-msg ${m.role === "user" ? "user" : "assistant"}">${escapeHtml(m.content)}</div>`).join("");
-      feed.scrollTop = feed.scrollHeight;
-    }
-    const sugWrap = document.getElementById("cmdSuggestions");
-    if (sugWrap && Array.isArray(suggestions) && suggestions.length) {
-      sugWrap.innerHTML = suggestions.map((s) => `<button class="chip-btn" type="button" data-prompt="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join("");
-      sugWrap.querySelectorAll(".chip-btn").forEach((b) => {
-        b.onclick = () => { document.getElementById("cmdInput").value = b.dataset.prompt; };
-      });
-    }
-  };
-
-  document.querySelectorAll("#cmdSuggestions .chip-btn").forEach((b) => {
-    b.onclick = () => { document.getElementById("cmdInput").value = b.dataset.prompt; };
-  });
-
-  document.getElementById("btnExecuteCmd").onclick = async () => {
-    const prompt = document.getElementById("cmdInput").value;
-    const res = await api("/api/assistant/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, mesh_path: state.activeMeshPath, allow_procedural_fallback: true }),
-    });
-    document.getElementById("cmdPlanBox").textContent = JSON.stringify(res, null, 2);
-    document.getElementById("cmdInput").value = "";
-    renderChatFeed(res.chat_history, res.suggestions);
-    const outMesh = res.active_mesh_path || (res.generation && (res.generation.glb_path || res.generation.mesh_path)) || (res.geometry && res.geometry.mesh_path) || (res.texture && res.texture.glb_path);
-    if (outMesh) setActiveMesh(outMesh);
-    refreshLibrary();
-  };
-
-  document.getElementById("btnAnalyzeCmd").onclick = async () => {
-    const prompt = document.getElementById("cmdInput").value;
-    const plan = await api("/api/understand", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, mesh_path: state.activeMeshPath }),
-    });
-    document.getElementById("cmdPlanBox").textContent = JSON.stringify(plan, null, 2);
-  };
-
-  document.getElementById("btnQuickText3D").onclick = async () => {
-    const prompt = document.getElementById("cmdInput").value || "Create a futuristic military vehicle";
-    const res = await api("/api/generate/text", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, allow_procedural_fallback: true }),
-    });
-    document.getElementById("cmdPlanBox").textContent = JSON.stringify(res, null, 2);
-    setActiveMesh(res.glb_path || res.mesh_path);
-    refreshLibrary();
   };
 
   document.getElementById("btnRunText3D").onclick = async () => {
@@ -249,6 +362,7 @@ window.addEventListener("DOMContentLoaded", () => {
         steps: Number(document.getElementById("t23dSteps").value),
         octree_resolution: Number(document.getElementById("t23dOctree").value),
         seed: Number(document.getElementById("t23dSeed").value),
+        enhance_prompt: document.getElementById("t23dEnhance").checked,
         allow_procedural_fallback: document.getElementById("t23dFallback").checked,
       }),
     });

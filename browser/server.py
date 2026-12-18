@@ -146,6 +146,19 @@ def create_app(core_instance=None) -> FastAPI:
         core.understanding.context.clear_chat()
         return {"cleared": True, "messages": []}
 
+    @app.post("/api/assets/upload-image")
+    async def api_upload_reference_image(file: UploadFile = File(...)):
+        assets_dir = core.config.path("assets_dir") / "uploads"
+        assets_dir.mkdir(parents=True, exist_ok=True)
+        safe_name = core.files.sanitize_filename(Path(file.filename or "upload.png").stem, fallback="upload")
+        ext = Path(file.filename or "upload.png").suffix.lower() or ".png"
+        if ext not in {".png", ".jpg", ".jpeg", ".webp"}:
+            raise HTTPException(status_code=400, detail="Upload PNG, JPG, JPEG, or WEBP image.")
+        dest = assets_dir / f"{safe_name}{ext}"
+        dest.write_bytes(await file.read())
+        core.understanding.context.active_image_path = str(dest)
+        return {"image_path": str(dest), "filename": dest.name}
+
     @app.post("/api/generate/text")
     def api_generate_text(req: TextTo3DRequest):
         try:

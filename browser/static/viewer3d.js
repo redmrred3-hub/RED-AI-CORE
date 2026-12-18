@@ -1,11 +1,11 @@
-/* Zero-dependency offline-capable GLB parser & shaded 3D Canvas viewport for RED AI */
+/* Zero-dependency offline-capable GLB parser & minimalist desktop 3D viewport for RED AI CORE */
 class RedAIViewport {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
-    this.yaw = 0.7;
+    this.yaw = 0.72;
     this.pitch = 0.42;
-    this.zoom = 1.6;
+    this.zoom = 1.65;
     this.wireframe = false;
     this.positions = null;
     this.indices = null;
@@ -37,6 +37,13 @@ class RedAIViewport {
       this.zoom = Math.max(0.4, Math.min(6.0, this.zoom * (e.deltaY > 0 ? 0.92 : 1.08)));
       this.render();
     }, { passive: false });
+  }
+
+  resetView() {
+    this.yaw = 0.72;
+    this.pitch = 0.42;
+    this.zoom = 1.65;
+    this.render();
   }
 
   async loadGLB(url) {
@@ -101,27 +108,45 @@ class RedAIViewport {
     this.radius = Math.max(0.001, Math.hypot(dx, dy, dz) * 0.5);
   }
 
+  _drawPerspectiveFloor(ctx, w, h) {
+    const horizonY = h * 0.48;
+    const grad = ctx.createLinearGradient(0, horizonY, 0, h);
+    grad.addColorStop(0, "rgba(15, 17, 23, 0)");
+    grad.addColorStop(1, "rgba(255, 255, 255, 0.025)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, horizonY, w, h - horizonY);
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.055)";
+    ctx.lineWidth = 1;
+    for (let i = -8; i <= 8; i++) {
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5 + i * (w * 0.028), horizonY);
+      ctx.lineTo(w * 0.5 + i * (w * 0.14), h);
+      ctx.stroke();
+    }
+    for (let r = 1; r <= 7; r++) {
+      const t = Math.pow(r / 7, 1.75);
+      const y = horizonY + t * (h - horizonY);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+  }
+
   render() {
     const w = this.canvas.clientWidth || 640;
-    const h = this.canvas.clientHeight || 340;
+    const h = this.canvas.clientHeight || 390;
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
     }
     const ctx = this.ctx;
-    ctx.clearRect(0, 0, w, h);
-
-    // Minimalist Zinc-950 studio grid
-    ctx.strokeStyle = "rgba(161, 161, 170, 0.10)";
-    ctx.lineWidth = 1;
-    for (let gx = 0; gx < w; gx += 36) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke(); }
-    for (let gy = 0; gy < h; gy += 36) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke(); }
+    ctx.fillStyle = "#0d0f14";
+    ctx.fillRect(0, 0, w, h);
+    this._drawPerspectiveFloor(ctx, w, h);
 
     if (!this.positions || !this.indices) {
-      ctx.fillStyle = "#71717a";
-      ctx.font = "13px Inter, Segoe UI, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("RED AI 3D Viewport — Generate or select a GLB model", w / 2, h / 2);
       return;
     }
 
@@ -145,7 +170,7 @@ class RedAIViewport {
     }
 
     const triList = [];
-    const step = this.indices.length > 90000 ? 3 : 1; // keep interactive FPS on dense meshes
+    const step = this.indices.length > 90000 ? 3 : 1;
     for (let i = 0; i < this.indices.length; i += 3 * step) {
       const a = this.indices[i], b = this.indices[i + 1], c = this.indices[i + 2];
       const depth = (proj[a * 3 + 2] + proj[b * 3 + 2] + proj[c * 3 + 2]) / 3;
@@ -168,14 +193,14 @@ class RedAIViewport {
       ctx.closePath();
 
       if (this.wireframe) {
-        ctx.strokeStyle = "rgba(228, 228, 231, 0.62)";
+        ctx.strokeStyle = "rgba(229, 231, 235, 0.55)";
         ctx.stroke();
       } else {
-        const shade = Math.max(0.22, Math.min(1.0, 0.42 + (-cross / (scale * scale * this.radius * 0.4))));
-        const base = Math.round(54 + 168 * shade);
-        ctx.fillStyle = `rgb(${base},${base},${Math.min(255, base + 4)})`;
+        const shade = Math.max(0.24, Math.min(1.0, 0.44 + (-cross / (scale * scale * this.radius * 0.4))));
+        const base = Math.round(58 + 166 * shade);
+        ctx.fillStyle = `rgb(${base},${base},${Math.min(255, base + 5)})`;
         ctx.fill();
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.045)";
         ctx.stroke();
       }
     }
