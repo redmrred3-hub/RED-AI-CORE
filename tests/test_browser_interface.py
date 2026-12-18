@@ -1,0 +1,73 @@
+"""Tests for Stage 7: FastAPI Browser Server & Gradio Browser Interface."""
+from fastapi.testclient import TestClient
+
+from browser.app import build_gradio_interface
+from browser.server import create_app
+
+
+def test_fastapi_studio_endpoints(isolated_core):
+    app = create_app(core_instance=isolated_core)
+    client = TestClient(app)
+
+    # Index HTML renders dark RED AI studio
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "RED AI" in r.text
+
+    # Health & Diagnostics
+    h = client.get("/api/health")
+    assert h.status_code == 200
+    assert h.json()["status"] == "ok"
+
+    # Understanding endpoint
+    u = client.post("/api/understand", json={"prompt": "Create a futuristic military vehicle"})
+    assert u.status_code == 200
+    assert u.json()["task_type"] == "text_to_3d"
+
+    # Text-to-3D generation endpoint (CPU procedural fallback)
+    g = client.post("/api/generate/text", json={"prompt": "Create a wooden table", "allow_procedural_fallback": True})
+    assert g.status_code == 200
+    glb_path = g.json()["glb_path"]
+
+    # Geometry process endpoint
+    gp = client.post("/api/geometry/process", json={"mesh_path": glb_path, "optimize": False, "generate_uvs": True})
+    assert gp.status_code == 200
+    assert gp.json()["after_stats"]["valid_geometry"] is True
+
+    # Material apply endpoint
+    mp = client.post("/api/materials/apply", json={"mesh_path": glb_path, "preset": "oak_wood", "resolution": 256})
+    assert mp.status_code == 200
+    assert mp.json()["preset"] == "oak_wood"
+
+    # Blender plan & offline bundle endpoint
+    bp = client.post("/api/blender/execute", json={"prompt": "Add a camera and lighting", "execute": False})
+    assert bp.status_code == 200
+    assert bp.json()["executed_live"] is False
+
+    # Unreal Engine 5.8 export endpoint
+    ue = client.post("/api/unreal/export", json={"mesh_path": mp.json()["glb_path"], "asset_name": "OakTable"})
+    assert ue.status_code == 200
+    assert ue.json()["asset_name"] == "SM_OakTable"
+
+    # Library listing & secure download
+    lib = client.get("/api/library")
+    assert lib.status_code == 200
+    assert len(lib.json()["assets"]) >= 1
+
+    dl = client.get("/api/files/download", params={"path": glb_path})
+    assert dl.status_code == 200
+    assert len(dl.content) > 100
+
+    # Path traversal blocked on download
+    bad_dl = client.get("/api/files/download", params={"path": "C:/Windows/System32/drivers/etc/hosts"})
+    assert bad_dl.status_code == 403
+
+    # Backup & Logs
+    assert client.post("/api/storage/backup").status_code == 200
+    assert client.get("/api/logs").status_code == 200
+
+
+def test_gradio_interface_builds_cleanly(isolated_core, monkeypatch):
+    monkeypatch.setattr("browser.app.get_core", lambda: isolated_core)
+    demo = build_gradio_interface()
+    assert demo is not None

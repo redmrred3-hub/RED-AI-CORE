@@ -1,0 +1,113 @@
+"""Tests for Stages 3, 4, 5, 6: Text-to-3D, Image-to-3D, Geometry Processing, and PBR Materials."""
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import numpy as np
+from PIL import Image
+import pygltflib
+import pytest
+import trimesh
+
+from core.exceptions import GenerationError
+
+
+def test_text_to_3d_procedural_fallback_exports_glb_and_obj(isolated_core):
+    res = isolated_core.text_to_3d.generate(
+        prompt="Create a futuristic military vehicle 3m x 5m x 2m",
+        allow_procedural_fallback=True,
+        export_formats=["glb", "obj"],
+    )
+    assert res["neural_generation"] is False
+    assert res["pipeline"] == "procedural_offline_fallback"
+    assert Path(res["exports"]["glb"]["path"]).is_file()
+    assert Path(res["exports"]["obj"]["path"]).is_file()
+    assert res["geometry"]["valid_geometry"] is True
+    assert res["geometry"]["has_uvs"] is True
+
+
+def test_image_to_3d_input_validation(isolated_core, tmp_path: Path):
+    with pytest.raises(GenerationError):
+        isolated_core.image_to_3d.generate(tmp_path / "does_not_exist.png")
+
+    bad_ext = tmp_path / "bad.txt"
+    bad_ext.write_text("not an image", encoding="utf-8")
+    with pytest.raises(GenerationError):
+        isolated_core.image_to_3d.generate(bad_ext)
+
+
+def test_image_to_3d_mocked_hunyuan_pipeline_and_oom_recovery(isolated_core, tmp_path: Path, monkeypatch):
+    import sys
+    import types
+
+    img_path = tmp_path / "robot.png"
+    Image.new("RGBA", (128, 128), (220, 40, 60, 255)).save(img_path)
+
+    sample_mesh = trimesh.creation.icosphere(subdivisions=2, radius=1.0)
+    call_counter = {"n": 0}
+
+    def fake_pipeline(**kwargs):
+        call_counter["n"] += 1
+        if call_counter["n"] == 1:
+            raise RuntimeError("CUDA out of memory during high-res octree")
+        return [sample_mesh]
+
+    fake_torch = types.SimpleNamespace(Generator=lambda: types.SimpleNamespace(manual_seed=lambda s: f"gen_{s}"))
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+
+    with (
+        patch.object(isolated_core.models, "acquire", return_value=fake_pipeline),
+        patch.object(isolated_core.models, "clear_cuda_cache"),
+    ):
+        res = isolated_core.image_to_3d.generate(
+            image_path=img_path,
+            steps=30,
+            octree_resolution=320,
+            num_chunks=12000,
+            remove_background=False,
+        )
+
+    assert call_counter["n"] == 2
+    assert res["recovery"]["recovered"] is True
+    assert res["recovery"]["fallback_params"]["octree_resolution"] == 192
+    assert Path(res["glb_path"]).is_file()
+    assert res["geometry"]["has_uvs"] is True
+
+
+def test_geometry_repair_uv_and_decimation(isolated_core, tmp_path: Path):
+    # Create mesh with a NaN vertex + high poly sphere + floater
+    sphere = trimesh.creation.icosphere(subdivisions=3, radius=1.0)
+    tiny_floater = trimesh.creation.box(extents=(0.01, 0.01, 0.01))
+    tiny_floater.apply_translation((5.0, 5.0, 5.0))
+    dirty = trimesh.util.concatenate([sphere, tiny_floater])
+    src = tmp_path / "dirty_sphere.glb"
+    dirty.export(str(src))
+
+    res = isolated_core.geometry.process(mesh_path=src, optimize=True, target_faces=180, generate_uvs=True)
+    assert res["after_stats"]["valid_geometry"] is True
+    assert res["after_stats"]["has_uvs"] is True
+    assert res["after_stats"]["faces"] < res["before_stats"]["faces"]
+    assert Path(res["mesh_path"]).is_file()
+
+
+def test_pbr_material_generation_and_gltf_packing(isolated_core, tmp_path: Path):
+    box = trimesh.creation.box(extents=(1.2, 1.2, 1.2))
+    src = tmp_path / "crate.glb"
+    box.export(str(src))
+
+    res = isolated_core.texture.apply_material(
+        mesh_path=src,
+        prompt="weathered military armor",
+        resolution=256,
+        prefer_hunyuan_paint=False,
+    )
+    assert res["paint_used"] is False
+    assert res["preset"] == "military_armor"
+    out_glb = Path(res["glb_path"])
+    assert out_glb.is_file()
+
+    gltf = pygltflib.GLTF2().load(str(out_glb))
+    assert len(gltf.materials) == 1
+    assert len(gltf.textures) == 3  # Albedo, ORM, Normal
+    assert gltf.materials[0].pbrMetallicRoughness.baseColorTexture is not None
+    assert gltf.materials[0].pbrMetallicRoughness.metallicRoughnessTexture is not None
+    assert gltf.materials[0].normalTexture is not None
