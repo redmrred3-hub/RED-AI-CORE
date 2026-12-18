@@ -122,8 +122,8 @@ class MeshProcessingEngine:
         return trimesh.util.concatenate(kept)
 
     @staticmethod
-    def generate_box_uvs(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
-        """Generate clean per-face triplanar/box-projected UVs (supports meshes without xatlas)."""
+    def generate_uvs(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+        """Generate clean per-face triplanar/box-projected UVs (or xatlas charts if installed)."""
         # Unweld vertices slightly only if needed to avoid UV stretching across sharp 90-degree edges
         verts = np.asarray(mesh.vertices, dtype=np.float64)
         faces = np.asarray(mesh.faces, dtype=np.int64)

@@ -174,11 +174,13 @@ class RedAICore:
         self.logs.record_event("intelligence", "plan", "ok", {"task_type": plan["task_type"], "model": plan["selected_model"]})
 
         task_type = plan["task_type"]
+        resolved_image = plan["resolved_inputs"].get("image_path")
+        resolved_mesh = plan["resolved_inputs"].get("mesh_path")
         result: Dict[str, Any] = {"plan": plan}
 
-        if task_type == "image_to_3d" and image_path:
+        if task_type == "image_to_3d" and resolved_image:
             gen = self.image_to_3d.generate(
-                image_path=image_path,
+                image_path=resolved_image,
                 steps=plan["parameters"].get("steps", 30),
                 guidance=plan["parameters"].get("guidance", 5.0),
                 octree_resolution=plan["parameters"].get("octree_resolution", 256),
@@ -192,27 +194,27 @@ class RedAICore:
                 allow_procedural_fallback=allow_procedural_fallback,
             )
             result["generation"] = gen
-        elif task_type == "geometry_process" and mesh_path:
-            proc = self.geometry.process(mesh_path=mesh_path, optimize=True)
+        elif task_type == "geometry_process" and resolved_mesh:
+            proc = self.geometry.process(mesh_path=resolved_mesh, optimize=True)
             result["geometry"] = proc
-        elif task_type == "material_texture" and mesh_path:
+        elif task_type == "material_texture" and resolved_mesh:
             tex = self.texture.apply_material(
-                mesh_path=mesh_path,
+                mesh_path=resolved_mesh,
                 prompt=prompt,
                 preset=plan["parameters"].get("material_preset"),
-                image_path=image_path,
+                image_path=resolved_image,
             )
             result["texture"] = tex
         elif task_type == "blender_operation":
-            ops = self.blender_intelligence.translate(prompt=prompt, asset_path=mesh_path)
+            ops = self.blender_intelligence.translate(prompt=prompt, asset_path=resolved_mesh)
             result["blender_plan"] = ops
             if execute_blender:
                 result["blender_execution"] = self.blender_controller.execute_batch(
                     ops["operations"],
                     confirm_destructive=confirm_destructive,
                 )
-        elif task_type == "unreal_export" and mesh_path:
-            result["unreal_export"] = self.unreal_exporter.prepare_asset(mesh_path=mesh_path, asset_name=plan["parameters"].get("asset_name"))
+        elif task_type == "unreal_export" and resolved_mesh:
+            result["unreal_export"] = self.unreal_exporter.prepare_asset(mesh_path=resolved_mesh, asset_name=plan["parameters"].get("asset_name"))
         else:
             result["note"] = "Analyzed request; provide required input asset (image/mesh) or enable execution."
 

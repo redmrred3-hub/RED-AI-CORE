@@ -117,7 +117,7 @@ def generate_pbr_texture_maps(
     albedo = np.clip(c1[None, None, :] * (1.0 - grain[..., None]) + c2[None, None, :] * grain[..., None], 0, 255).astype(np.uint8)
 
     roughness = np.clip((preset.roughness_base + (grain - 0.5) * 0.25) * 255.0, 10, 250).astype(np.uint8)
-    metallic_val = preset.metallic_base + ((0.5 - grain) * 0.15 if preset.metallic_base > 0.1 else 0.0)
+    metallic_val = np.full_like(grain, preset.metallic_base) + ((0.5 - grain) * 0.15 if preset.metallic_base > 0.1 else 0.0)
     metallic = np.clip(metallic_val * 255.0, 0, 255).astype(np.uint8)
     ao = np.clip((0.75 + 0.25 * (1.0 - grain)) * 255.0, 80, 255).astype(np.uint8)
     normal = _height_to_normal_map(grain, strength=preset.bump_strength)
@@ -204,9 +204,11 @@ def pack_pbr_glb(
 
     mat = pygltflib.Material(name=material_name, pbrMetallicRoughness=pbr)
     if normal_idx is not None:
-        mat.normalTexture = pygltflib.NormalTextureInfo(index=normal_idx)
+        normal_cls = getattr(pygltflib, "NormalMaterialTexture", getattr(pygltflib, "NormalTextureInfo", pygltflib.TextureInfo))
+        mat.normalTexture = normal_cls(index=normal_idx)
     if orm_idx is not None:
-        mat.occlusionTexture = pygltflib.OcclusionTextureInfo(index=orm_idx)
+        occ_cls = getattr(pygltflib, "OcclusionTextureInfo", pygltflib.TextureInfo)
+        mat.occlusionTexture = occ_cls(index=orm_idx)
 
     gltf.images = images
     gltf.textures = textures
