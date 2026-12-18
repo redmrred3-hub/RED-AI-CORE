@@ -37,6 +37,23 @@ def test_fastapi_studio_endpoints(isolated_core):
     assert up.status_code == 200
     assert "image_path" in up.json()
 
+    # Async task queueing + polling (prevents Kaggle proxy timeouts during long GPU jobs)
+    import time as _time
+
+    q_chat = client.post("/api/assistant/chat", json={"prompt": "What GPU models are ready?", "async_mode": True})
+    assert q_chat.status_code == 200
+    assert q_chat.json()["queued"] is True
+    tid = q_chat.json()["task"]["task_id"]
+    for _ in range(120):
+        td = client.get(f"/api/tasks/{tid}").json()
+        assert td["status"] != "failed", f"Assistant task failed: {td.get('error')}"
+        if td["status"] == "completed":
+            assert td["result"]["plan"]["task_type"] == "assistant_advice"
+            break
+        _time.sleep(0.05)
+    else:
+        raise AssertionError(f"Queued assistant task timed out (status={td['status']})")
+
     # Text-to-3D generation endpoint (CPU procedural fallback)
     g = client.post("/api/generate/text", json={"prompt": "Create a wooden table", "allow_procedural_fallback": True})
     assert g.status_code == 200
@@ -51,6 +68,20 @@ def test_fastapi_studio_endpoints(isolated_core):
     mp = client.post("/api/materials/apply", json={"mesh_path": glb_path, "preset": "oak_wood", "resolution": 256})
     assert mp.status_code == 200
     assert mp.json()["preset"] == "oak_wood"
+
+    q_mat = client.post("/api/materials/apply", json={"mesh_path": glb_path, "preset": "oak_wood", "resolution": 128, "async_mode": True})
+    assert q_mat.status_code == 200
+    assert q_mat.json()["queued"] is True
+    mid = q_mat.json()["task"]["task_id"]
+    for _ in range(120):
+        md = client.get(f"/api/tasks/{mid}").json()
+        assert md["status"] != "failed", f"Material task failed: {md.get('error')}"
+        if md["status"] == "completed":
+            assert md["result"]["preset"] == "oak_wood"
+            break
+        _time.sleep(0.05)
+    else:
+        raise AssertionError(f"Queued material task timed out (status={md['status']})")
 
     # Blender plan & offline bundle endpoint
     bp = client.post("/api/blender/execute", json={"prompt": "Add a camera and lighting", "execute": False})

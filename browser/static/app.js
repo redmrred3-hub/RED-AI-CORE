@@ -206,16 +206,50 @@ async function refreshPresetsAndLogs() {
   document.getElementById("setBlenderExe").value = cfg.blender?.executable_path ?? "";
 }
 
+async function waitForQueuedTask(res, onProgress) {
+  if (!res || !res.queued || !res.task || !res.task.task_id) {
+    return res;
+  }
+  const taskId = res.task.task_id;
+  const started = Date.now();
+  while (true) {
+    await new Promise((r) => setTimeout(r, 1400));
+    const detail = await api(`/api/tasks/${encodeURIComponent(taskId)}`);
+    const elapsedSec = ((Date.now() - started) / 1000).toFixed(1);
+    if (onProgress) onProgress(detail, elapsedSec);
+    if (detail.status === "completed") {
+      return detail.result || {};
+    }
+    if (detail.status === "failed" || detail.status === "cancelled") {
+      const errMsg = detail.error || "Task failed";
+      showAlert(`Error: ${errMsg}`);
+      throw new Error(errMsg);
+    }
+  }
+}
+
+function showDashboardProgress(detail, elapsedSec) {
+  document.getElementById("outEmptyState").classList.add("hidden");
+  document.getElementById("outSummaryView").classList.remove("hidden");
+  document.getElementById("cmdPlanBox").classList.add("hidden");
+  const pct = Math.round(Number(detail.progress || 0));
+  document.getElementById("assistantReplyBox").textContent =
+    `Running ${detail.description || detail.task_type}...\nProgress: ${pct}% (${detail.stage || "running"}) • ${elapsedSec}s elapsed`;
+  document.getElementById("executionStepsBox").innerHTML =
+    `<div class="step-row"><span>${escapeHtml(detail.stage || "running")}</span><span class="badge-ok">${pct}%</span></div>`;
+}
+
 async function runDashboardCommand() {
   const mode = document.getElementById("cmdModeSelect").value;
   const prompt = document.getElementById("cmdInput").value.trim();
 
   if (mode === "text3d") {
-    const res = await api("/api/generate/text", {
+    const queued = await api("/api/generate/text", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: prompt || "Create a futuristic military vehicle", allow_procedural_fallback: true }),
+      body: JSON.stringify({ prompt: prompt || "Create a futuristic military vehicle", allow_procedural_fallback: true, async_mode: true }),
     });
+    const res = await waitForQueuedTask(queued, showDashboardProgress);
     renderExecutionOutput({ plan: { task_type: "text_to_3d", selected_model: res.engine, execution_plan: [{ stage: "text_to_3d" }] }, generation: res, assistant_reply: res.message });
     setActiveMesh(res.glb_path || res.mesh_path);
     refreshLibrary();
@@ -226,7 +260,7 @@ async function runDashboardCommand() {
     : mode === "blender" ? (prompt.includes("blender") ? prompt : `Open Blender and ${prompt || "inspect scene"}`)
     : prompt;
 
-  const res = await api("/api/assistant/chat", {
+  const queued = await api("/api/assistant/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -234,8 +268,10 @@ async function runDashboardCommand() {
       image_path: state.attachedImagePath,
       mesh_path: state.activeMeshPath,
       allow_procedural_fallback: true,
+      async_mode: true,
     }),
   });
+  const res = await waitForQueuedTask(queued, showDashboardProgress);
   renderExecutionOutput(res);
   const outMesh = res.active_mesh_path || (res.generation && (res.generation.glb_path || res.generation.mesh_path)) || (res.geometry && res.geometry.mesh_path) || (res.texture && res.texture.glb_path);
   if (outMesh) setActiveMesh(outMesh);
@@ -297,11 +333,12 @@ window.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("btnQuickText3D").onclick = async () => {
     const prompt = document.getElementById("cmdInput").value || "Create a futuristic military vehicle";
-    const res = await api("/api/generate/text", {
+    const queued = await api("/api/generate/text", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, allow_procedural_fallback: true }),
+      body: JSON.stringify({ prompt, allow_procedural_fallback: true, async_mode: true }),
     });
+    const res = await waitForQueuedTask(queued, showDashboardProgress);
     renderExecutionOutput({ plan: { task_type: "text_to_3d", selected_model: res.engine, execution_plan: [{ stage: "text_to_3d" }] }, generation: res, assistant_reply: res.message });
     setActiveMesh(res.glb_path || res.mesh_path);
     refreshLibrary();
@@ -353,7 +390,9 @@ window.addEventListener("DOMContentLoaded", () => {
   };
 
   document.getElementById("btnRunText3D").onclick = async () => {
-    const res = await api("/api/generate/text", {
+    const outBox = document.getElementById("t23dResult");
+    outBox.textContent = "Submitting Text-to-3D job...";
+    const queued = await api("/api/generate/text", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -364,9 +403,13 @@ window.addEventListener("DOMContentLoaded", () => {
         seed: Number(document.getElementById("t23dSeed").value),
         enhance_prompt: document.getElementById("t23dEnhance").checked,
         allow_procedural_fallback: document.getElementById("t23dFallback").checked,
+        async_mode: true,
       }),
     });
-    document.getElementById("t23dResult").textContent = JSON.stringify(res, null, 2);
+    const res = await waitForQueuedTask(queued, (d, s) => {
+      outBox.textContent = `Running Text-to-3D: ${Math.round(d.progress || 0)}% (${d.stage}) • ${s}s`;
+    });
+    outBox.textContent = JSON.stringify(res, null, 2);
     setActiveMesh(res.glb_path || res.mesh_path);
     refreshLibrary();
   };
@@ -374,6 +417,8 @@ window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btnRunImage3D").onclick = async () => {
     const fileInput = document.getElementById("i23dFile");
     if (!fileInput.files.length) return showAlert("Select an image first.");
+    const outBox = document.getElementById("i23dResult");
+    outBox.textContent = "Uploading image & queuing Hunyuan3D-2.1...";
     const fd = new FormData();
     fd.append("file", fileInput.files[0]);
     fd.append("steps", document.getElementById("i23dSteps").value);
@@ -382,8 +427,12 @@ window.addEventListener("DOMContentLoaded", () => {
     fd.append("seed", document.getElementById("i23dSeed").value);
     fd.append("remove_background", document.getElementById("i23dRembg").checked);
     fd.append("project_colors", document.getElementById("i23dProjColor").checked);
-    const res = await api("/api/generate/image", { method: "POST", body: fd });
-    document.getElementById("i23dResult").textContent = JSON.stringify(res, null, 2);
+    fd.append("async_mode", "true");
+    const queued = await api("/api/generate/image", { method: "POST", body: fd });
+    const res = await waitForQueuedTask(queued, (d, s) => {
+      outBox.textContent = `Running Image-to-3D: ${Math.round(d.progress || 0)}% (${d.stage}) • ${s}s`;
+    });
+    outBox.textContent = JSON.stringify(res, null, 2);
     setActiveMesh(res.glb_path || res.mesh_path);
     refreshLibrary();
   };
@@ -423,7 +472,9 @@ window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btnApplyMaterial").onclick = async () => {
     const mesh = document.getElementById("matMeshPath").value || state.activeMeshPath;
     if (!mesh) return showAlert("Specify or generate a mesh first.");
-    const res = await api("/api/materials/apply", {
+    const outBox = document.getElementById("matResultBox");
+    outBox.textContent = "Generating & packing PBR textures...";
+    const queued = await api("/api/materials/apply", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -431,9 +482,13 @@ window.addEventListener("DOMContentLoaded", () => {
         prompt: document.getElementById("matPrompt").value,
         preset: document.getElementById("matPreset").value,
         resolution: Number(document.getElementById("matResolution").value),
+        async_mode: true,
       }),
     });
-    document.getElementById("matResultBox").textContent = JSON.stringify(res, null, 2);
+    const res = await waitForQueuedTask(queued, (d, s) => {
+      outBox.textContent = `Applying materials: ${Math.round(d.progress || 0)}% (${d.stage}) • ${s}s`;
+    });
+    outBox.textContent = JSON.stringify(res, null, 2);
     setActiveMesh(res.glb_path || res.mesh_path);
   };
 

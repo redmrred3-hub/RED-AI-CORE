@@ -1,4 +1,4 @@
-/* Zero-dependency offline-capable GLB parser & minimalist desktop 3D viewport for RED AI CORE */
+/* Zero-dependency offline-capable GLB parser with baseColorTexture sampling for RED AI CORE */
 class RedAIViewport {
   constructor(canvas) {
     this.canvas = canvas;
@@ -9,6 +9,11 @@ class RedAIViewport {
     this.wireframe = false;
     this.positions = null;
     this.indices = null;
+    this.uvs = null;
+    this.texPixels = null;
+    this.texW = 0;
+    this.texH = 0;
+    this.baseColor = [208, 210, 216];
     this.center = [0, 0, 0];
     this.radius = 1;
     this._dragging = false;
@@ -50,15 +55,80 @@ class RedAIViewport {
     const resp = await fetch(url);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const buf = await resp.arrayBuffer();
-    const parsed = this._parseGLB(buf);
+    const parsed = await this._parseGLB(buf);
     this.positions = parsed.positions;
     this.indices = parsed.indices;
+    this.uvs = parsed.uvs;
+    this.texPixels = parsed.texPixels;
+    this.texW = parsed.texW;
+    this.texH = parsed.texH;
+    this.baseColor = parsed.baseColor;
     this._fitBounds();
     this.render();
     return { vertices: this.positions.length / 3, triangles: this.indices.length / 3 };
   }
 
-  _parseGLB(arrayBuffer) {
+  async _decodeTextureImage(jsonChunk, binChunk, prim) {
+    let baseColor = [208, 210, 216];
+    let texPixels = null;
+    let texW = 0;
+    let texH = 0;
+    try {
+      const matIdx = prim.material !== undefined ? prim.material : 0;
+      const mat = jsonChunk.materials && jsonChunk.materials[matIdx];
+      const pbr = mat && mat.pbrMetallicRoughness;
+      if (pbr && Array.isArray(pbr.baseColorFactor)) {
+        baseColor = [
+          Math.round(pbr.baseColorFactor[0] * 255),
+          Math.round(pbr.baseColorFactor[1] * 255),
+          Math.round(pbr.baseColorFactor[2] * 255),
+        ];
+      }
+      const texRef = pbr && pbr.baseColorTexture;
+      if (!texRef || !jsonChunk.textures || !jsonChunk.images) return { baseColor, texPixels, texW, texH };
+      const texObj = jsonChunk.textures[texRef.index];
+      const imgObj = texObj && jsonChunk.images[texObj.source];
+      if (!imgObj) return { baseColor, texPixels, texW, texH };
+
+      let blobUrl = null;
+      let imgSrc = null;
+      if (imgObj.uri && imgObj.uri.startsWith("data:")) {
+        imgSrc = imgObj.uri;
+      } else if (imgObj.bufferView !== undefined && binChunk) {
+        const bv = jsonChunk.bufferViews[imgObj.bufferView];
+        const byteOffset = bv.byteOffset || 0;
+        const slice = binChunk.slice(byteOffset, byteOffset + bv.byteLength);
+        const blob = new Blob([slice], { type: imgObj.mimeType || "image/png" });
+        blobUrl = URL.createObjectURL(blob);
+        imgSrc = blobUrl;
+      }
+      if (!imgSrc) return { baseColor, texPixels, texW, texH };
+
+      const img = new Image();
+      img.src = imgSrc;
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = reject;
+      });
+      // Downsample large 1024+ textures to 256x256 in memory for ultra-fast interactive triangle lookup
+      const w = Math.min(256, img.naturalWidth || 256);
+      const h = Math.min(256, img.naturalHeight || 256);
+      const off = document.createElement("canvas");
+      off.width = w;
+      off.height = h;
+      const octx = off.getContext("2d");
+      octx.drawImage(img, 0, 0, w, h);
+      texPixels = octx.getImageData(0, 0, w, h).data;
+      texW = w;
+      texH = h;
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+    } catch (_err) {
+      // Fallback safely to solid shaded baseColor
+    }
+    return { baseColor, texPixels, texW, texH };
+  }
+
+  async _parseGLB(arrayBuffer) {
     const view = new DataView(arrayBuffer);
     if (view.getUint32(0, true) !== 0x46546c67) throw new Error("Not a valid GLB file");
     let offset = 12;
@@ -85,6 +155,7 @@ class RedAIViewport {
       return new Uint8Array(binChunk, byteOffset, count);
     };
     const positions = readAccessor(prim.attributes.POSITION);
+    const uvs = prim.attributes.TEXCOORD_0 !== undefined ? readAccessor(prim.attributes.TEXCOORD_0) : null;
     let indices;
     if (prim.indices !== undefined) {
       indices = readAccessor(prim.indices);
@@ -92,7 +163,8 @@ class RedAIViewport {
       indices = new Uint32Array(positions.length / 3);
       for (let i = 0; i < indices.length; i++) indices[i] = i;
     }
-    return { positions, indices };
+    const decoded = await this._decodeTextureImage(jsonChunk, binChunk, prim);
+    return { positions, indices, uvs, ...decoded };
   }
 
   _fitBounds() {
@@ -170,13 +242,17 @@ class RedAIViewport {
     }
 
     const triList = [];
-    const step = this.indices.length > 90000 ? 3 : 1;
+    const triCount = this.indices.length / 3;
+    const step = triCount > 36000 ? Math.ceil(triCount / 36000) : 1;
     for (let i = 0; i < this.indices.length; i += 3 * step) {
       const a = this.indices[i], b = this.indices[i + 1], c = this.indices[i + 2];
       const depth = (proj[a * 3 + 2] + proj[b * 3 + 2] + proj[c * 3 + 2]) / 3;
       triList.push([depth, a, b, c]);
     }
     triList.sort((u, v) => u[0] - v[0]);
+
+    const hasTex = Boolean(this.texPixels && this.uvs && this.texW > 0 && this.texH > 0);
+    const br = this.baseColor[0], bg = this.baseColor[1], bb = this.baseColor[2];
 
     for (let k = 0; k < triList.length; k++) {
       const [, a, b, c] = triList[k];
@@ -196,11 +272,26 @@ class RedAIViewport {
         ctx.strokeStyle = "rgba(229, 231, 235, 0.55)";
         ctx.stroke();
       } else {
-        const shade = Math.max(0.24, Math.min(1.0, 0.44 + (-cross / (scale * scale * this.radius * 0.4))));
-        const base = Math.round(58 + 166 * shade);
-        ctx.fillStyle = `rgb(${base},${base},${Math.min(255, base + 5)})`;
+        const shade = Math.max(0.35, Math.min(1.06, 0.48 + (-cross / (scale * scale * this.radius * 0.42))));
+        let cr = br, cg = bg, cb = bb;
+        if (hasTex) {
+          const u = (this.uvs[a * 2] + this.uvs[b * 2] + this.uvs[c * 2]) / 3;
+          const v = (this.uvs[a * 2 + 1] + this.uvs[b * 2 + 1] + this.uvs[c * 2 + 1]) / 3;
+          const uu = ((u % 1) + 1) % 1;
+          const vv = ((v % 1) + 1) % 1;
+          const tx = Math.min(this.texW - 1, Math.floor(uu * this.texW));
+          const ty = Math.min(this.texH - 1, Math.floor(vv * this.texH));
+          const pidx = (ty * this.texW + tx) * 4;
+          cr = this.texPixels[pidx];
+          cg = this.texPixels[pidx + 1];
+          cb = this.texPixels[pidx + 2];
+        }
+        const r = Math.min(255, Math.round(cr * shade));
+        const g = Math.min(255, Math.round(cg * shade));
+        const bl = Math.min(255, Math.round(cb * shade));
+        ctx.fillStyle = `rgb(${r},${g},${bl})`;
         ctx.fill();
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.045)";
+        ctx.strokeStyle = hasTex ? `rgb(${r},${g},${bl})` : "rgba(255, 255, 255, 0.04)";
         ctx.stroke();
       }
     }

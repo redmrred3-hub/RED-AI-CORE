@@ -964,15 +964,23 @@ def build_gradio_interface():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Launch RED AI Gradio Interface")
+    parser = argparse.ArgumentParser(description="Launch RED AI Studio Interface")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=7860)
-    parser.add_argument("--share", action="store_true", help="Enable Gradio public share URL (recommended on Kaggle)")
+    parser.add_argument("--share", action="store_true", help="Enable public share URL (recommended on Kaggle)")
+    parser.add_argument("--ui", choices=["desktop", "gradio"], default="desktop", help="Launch Desktop Web Studio (default) or standalone Gradio UI")
     args = parser.parse_args()
 
     core = get_core()
-    demo = build_gradio_interface()
     share = bool(args.share or core.config.environment == "kaggle")
+
+    if args.ui == "desktop":
+        from browser.server import launch_studio_server
+
+        launch_studio_server(host=args.host, port=args.port, share=share, mount_gradio=True)
+        return
+
+    demo = build_gradio_interface()
     launch_params = inspect.signature(demo.launch).parameters
     launch_kwargs: Dict[str, Any] = {
         "server_name": args.host,

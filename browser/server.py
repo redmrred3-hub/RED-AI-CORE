@@ -1,8 +1,13 @@
 """Stage 7: FastAPI REST Backend and Dark Futuristic Web Studio for RED AI."""
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
+import secrets
+import socket
 import sys
+import threading
+import time
 from typing import Any, Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +38,7 @@ class AssistantChatRequest(BaseModel):
     allow_procedural_fallback: bool = True
     execute_blender: bool = False
     confirm_destructive: bool = False
+    async_mode: bool = False
 
 
 class TextTo3DRequest(BaseModel):
@@ -62,6 +68,7 @@ class MaterialRequest(BaseModel):
     image_path: Optional[str] = None
     resolution: int = 512
     prefer_hunyuan_paint: bool = False
+    async_mode: bool = False
 
 
 class BlenderRequest(BaseModel):
@@ -82,7 +89,7 @@ class SettingsUpdateRequest(BaseModel):
     updates: Dict[str, Any]
 
 
-def create_app(core_instance=None) -> FastAPI:
+def create_app(core_instance=None, mount_gradio: bool = False) -> FastAPI:
     core = core_instance or get_core()
     app = FastAPI(title="RED AI CORE Studio", version=str(core.config.get("app.version", "1.0.0")))
 
@@ -119,7 +126,7 @@ def create_app(core_instance=None) -> FastAPI:
 
     @app.post("/api/assistant/chat")
     def api_assistant_chat(req: AssistantChatRequest):
-        try:
+        def _exec_chat(task_id: Optional[str] = None):
             res = core.execute_command(
                 prompt=req.prompt,
                 image_path=req.image_path,
@@ -131,6 +138,16 @@ def create_app(core_instance=None) -> FastAPI:
             res["chat_history"] = core.understanding.context.gradio_chat_messages()
             res["active_mesh_path"] = core.understanding.context.active_mesh_path
             return res
+
+        try:
+            if req.async_mode:
+                rec = core.tasks.submit(
+                    "assistant_chat",
+                    f"Assistant: {(req.prompt or 'command')[:60]}",
+                    _exec_chat,
+                )
+                return {"queued": True, "task": rec.to_dict()}
+            return _exec_chat()
         except RedAIError as exc:
             raise HTTPException(status_code=400, detail={"error": str(exc), "code": exc.code})
 
@@ -201,6 +218,7 @@ def create_app(core_instance=None) -> FastAPI:
         seed: int = Form(1234),
         remove_background: bool = Form(True),
         project_colors: bool = Form(True),
+        async_mode: bool = Form(False),
     ):
         assets_dir = core.config.path("assets_dir") / "uploads"
         assets_dir.mkdir(parents=True, exist_ok=True)
@@ -211,6 +229,20 @@ def create_app(core_instance=None) -> FastAPI:
         dest = assets_dir / f"{safe_name}{ext}"
         dest.write_bytes(await file.read())
         try:
+            if async_mode:
+                rec = core.tasks.submit(
+                    "image_to_3d",
+                    f"Image-to-3D: {dest.name}",
+                    core.image_to_3d.generate,
+                    image_path=dest,
+                    steps=steps,
+                    guidance=guidance,
+                    octree_resolution=octree_resolution,
+                    seed=seed,
+                    remove_background=remove_background,
+                    project_colors=project_colors,
+                )
+                return {"queued": True, "task": rec.to_dict(), "uploaded_image": str(dest)}
             return core.image_to_3d.generate(
                 image_path=dest,
                 steps=steps,
@@ -241,7 +273,7 @@ def create_app(core_instance=None) -> FastAPI:
 
     @app.post("/api/materials/apply")
     def api_materials_apply(req: MaterialRequest):
-        try:
+        def _exec_material(task_id: Optional[str] = None):
             return core.texture.apply_material(
                 mesh_path=req.mesh_path,
                 prompt=req.prompt,
@@ -250,6 +282,16 @@ def create_app(core_instance=None) -> FastAPI:
                 resolution=req.resolution,
                 prefer_hunyuan_paint=req.prefer_hunyuan_paint,
             )
+
+        try:
+            if req.async_mode:
+                rec = core.tasks.submit(
+                    "material_texture",
+                    f"Materials: {req.preset or req.prompt or Path(req.mesh_path).name}",
+                    _exec_material,
+                )
+                return {"queued": True, "task": rec.to_dict()}
+            return _exec_material()
         except (RedAIError, FileNotFoundError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
@@ -367,7 +409,63 @@ def create_app(core_instance=None) -> FastAPI:
             raise HTTPException(status_code=404, detail="File not found")
         return FileResponse(path=str(candidate), filename=candidate.name)
 
+    if mount_gradio:
+        try:
+            import gradio as gr
+            from browser.app import RED_AI_CSS, build_gradio_interface
+
+            demo = build_gradio_interface()
+            if hasattr(demo, "queue"):
+                demo.queue(max_size=16)
+            gr.mount_gradio_app(app, demo, path="/gradio", css=RED_AI_CSS)
+        except Exception as exc:
+            core.log.warning("Could not mount secondary Gradio interface at /gradio: %s", exc)
+
     return app
+
+
+def _start_gradio_tunnel_when_ready(port: int) -> None:
+    """Wait briefly for uvicorn to bind the local port, then expose the Desktop Studio via Gradio's share tunnel."""
+    deadline = time.monotonic() + 20.0
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", int(port)), timeout=0.5):
+                break
+        except OSError:
+            time.sleep(0.25)
+
+    try:
+        from gradio import networking
+
+        share_url = networking.setup_tunnel(
+            local_host="127.0.0.1",
+            local_port=int(port),
+            share_token=secrets.token_urlsafe(32),
+            share_server_address=None,
+            share_server_tls_certificate=None,
+        )
+        print("\n========================================================================", flush=True)
+        print(f"* RED AI CORE Studio Local URL:  http://127.0.0.1:{port}", flush=True)
+        print(f"* RED AI CORE Studio Public URL: {share_url}", flush=True)
+        print(f"* Open this URL for the full Desktop UI on Kaggle!", flush=True)
+        print(f"* Fallback Gradio interface:     {share_url.rstrip('/')}/gradio", flush=True)
+        print("========================================================================\n", flush=True)
+    except Exception as exc:
+        print(f"[WARNING] Public tunnel setup failed ({exc}). Local studio remains available at http://127.0.0.1:{port}", flush=True)
+
+
+def launch_studio_server(
+    host: str = "0.0.0.0",
+    port: int = 7860,
+    share: bool = False,
+    mount_gradio: bool = True,
+) -> None:
+    core = get_core()
+    studio_app = create_app(core_instance=core, mount_gradio=mount_gradio)
+    use_share = bool(share or core.config.environment == "kaggle")
+    if use_share:
+        threading.Thread(target=_start_gradio_tunnel_when_ready, args=(int(port),), daemon=True).start()
+    uvicorn.run(studio_app, host=host, port=int(port))
 
 
 def _is_subpath(candidate: Path, root: Path) -> bool:
@@ -383,4 +481,15 @@ app = create_app()
 
 if __name__ == "__main__":
     cfg = get_core().config
-    uvicorn.run(app, host=str(cfg.get("browser.host", "0.0.0.0")), port=int(cfg.get("browser.port", 7860)))
+    parser = argparse.ArgumentParser(description="Launch RED AI CORE Desktop Web Studio")
+    parser.add_argument("--host", default=str(cfg.get("browser.host", "0.0.0.0")))
+    parser.add_argument("--port", type=int, default=int(cfg.get("browser.port", 7860)))
+    parser.add_argument("--share", action="store_true", help="Expose Studio publicly via Gradio share tunnel (recommended on Kaggle)")
+    parser.add_argument("--no-gradio", action="store_true", help="Skip mounting fallback Gradio UI at /gradio")
+    args = parser.parse_args()
+    launch_studio_server(
+        host=args.host,
+        port=args.port,
+        share=args.share,
+        mount_gradio=not args.no_gradio,
+    )
