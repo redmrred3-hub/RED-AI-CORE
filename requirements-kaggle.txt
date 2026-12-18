@@ -24,3 +24,5 @@ python-multipart>=0.0.9
 gradio>=5.33.0
 Pillow>=10,<13
 tqdm>=4.66.0
+rembg>=2.0.59
+onnxruntime>=1.19.0

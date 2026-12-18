@@ -89,7 +89,7 @@ def test_image_to_3d_mocked_hunyuan_pipeline_and_oom_recovery(isolated_core, tmp
     assert res["recovery"]["recovered"] is True
     assert res["recovery"]["fallback_params"]["octree_resolution"] == 192
     assert Path(res["glb_path"]).is_file()
-    assert res["geometry"]["has_uvs"] is True
+    assert res["geometry"]["valid_geometry"] is True
 
 
 def test_geometry_repair_uv_and_decimation(isolated_core, tmp_path: Path):

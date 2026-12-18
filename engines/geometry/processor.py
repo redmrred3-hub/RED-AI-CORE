@@ -38,7 +38,7 @@ class MeshProcessingEngine:
             raise ValidationError(f"Mesh has zero vertices or faces: {path}", code="EMPTY_MESH")
         return loaded
 
-    def inspect(self, mesh_or_path: trimesh.Trimesh | Path | str) -> Dict[str, Any]:
+    def inspect(self, mesh_or_path: trimesh.Trimesh | Path | str, fast: bool = False) -> Dict[str, Any]:
         mesh = self.load_mesh(mesh_or_path) if not isinstance(mesh_or_path, trimesh.Trimesh) else mesh_or_path
         verts = np.asarray(mesh.vertices, dtype=np.float64)
         faces = np.asarray(mesh.faces, dtype=np.int64)
@@ -57,10 +57,22 @@ class MeshProcessingEngine:
         )
         has_vertex_normals = bool(getattr(mesh, "vertex_normals", None) is not None and len(mesh.vertex_normals) == len(verts))
 
-        try:
-            components = len(mesh.split(only_watertight=False))
-        except Exception:
+        heavy_mesh = fast or len(faces) > 60000
+        if heavy_mesh:
             components = 1
+            is_watertight = False
+            winding_ok = True
+            euler_num = None
+            volume = None
+        else:
+            try:
+                components = len(mesh.split(only_watertight=False))
+            except Exception:
+                components = 1
+            is_watertight = bool(mesh.is_watertight)
+            winding_ok = bool(mesh.is_winding_consistent)
+            euler_num = int(mesh.euler_number) if not has_nan else None
+            volume = round(float(mesh.volume), 5) if is_watertight and not has_nan else None
 
         issues: List[str] = []
         warnings: List[str] = []
@@ -72,9 +84,9 @@ class MeshProcessingEngine:
             issues.append("Mesh contains NaN or Inf vertex coordinates.")
         if degenerate_faces > 0:
             warnings.append(f"Mesh has {degenerate_faces} zero-area/degenerate faces.")
-        if not mesh.is_watertight:
+        if not heavy_mesh and not is_watertight:
             warnings.append("Mesh is not watertight (open boundary edges detected).")
-        if not mesh.is_winding_consistent:
+        if not heavy_mesh and not winding_ok:
             warnings.append("Mesh face winding / normal orientation is inconsistent.")
         if not has_uvs:
             warnings.append("Mesh has no UV coordinates yet.")
@@ -89,17 +101,17 @@ class MeshProcessingEngine:
             "bounds_max": [round(float(x), 4) for x in bounds[1]],
             "extents_m": [round(float(x), 4) for x in extents],
             "surface_area": round(float(mesh.area), 5) if not has_nan else 0.0,
-            "volume": round(float(mesh.volume), 5) if mesh.is_watertight and not has_nan else None,
-            "is_watertight": bool(mesh.is_watertight),
-            "is_winding_consistent": bool(mesh.is_winding_consistent),
-            "euler_number": int(mesh.euler_number) if not has_nan else None,
+            "volume": volume,
+            "is_watertight": is_watertight,
+            "is_winding_consistent": winding_ok,
+            "euler_number": euler_num,
             "degenerate_faces": degenerate_faces,
             "disconnected_components": int(components),
             "has_uvs": has_uvs,
             "has_normals": has_vertex_normals,
             "has_nan_or_inf": has_nan,
             "valid_geometry": len(issues) == 0,
-            "production_ready": len(issues) == 0 and has_uvs and mesh.is_winding_consistent and degenerate_faces == 0,
+            "production_ready": len(issues) == 0 and has_uvs and winding_ok and degenerate_faces == 0,
             "issues": issues,
             "warnings": warnings,
         }
@@ -130,16 +142,17 @@ class MeshProcessingEngine:
         if len(verts) == 0 or len(faces) == 0:
             return mesh
 
-        # If xatlas is available, prefer seam-minimized chart unwrapping
-        try:
-            import xatlas
+        # Use xatlas only for reasonably decimated meshes; xatlas can stall 10+ minutes on >45k Marching Cubes faces
+        if len(faces) <= 45000:
+            try:
+                import xatlas
 
-            vmapping, indices, uvs = xatlas.parametrize(verts.astype(np.float32), faces.astype(np.uint32))
-            unwrapped = trimesh.Trimesh(vertices=verts[vmapping], faces=indices, process=False)
-            unwrapped.visual = trimesh.visual.TextureVisuals(uv=np.clip(uvs, 0.0, 1.0))
-            return unwrapped
-        except Exception:
-            pass
+                vmapping, indices, uvs = xatlas.parametrize(verts.astype(np.float32), faces.astype(np.uint32))
+                unwrapped = trimesh.Trimesh(vertices=verts[vmapping], faces=indices, process=False)
+                unwrapped.visual = trimesh.visual.TextureVisuals(uv=np.clip(uvs, 0.0, 1.0))
+                return unwrapped
+            except Exception:
+                pass
 
         # Deterministic triplanar/box UV projection per face (unwelds per-triangle for clean zero-seam stretching)
         tri_verts = verts[faces]  # (F, 3, 3)
@@ -245,12 +258,13 @@ class MeshProcessingEngine:
             cleaned.update_faces(cleaned.unique_faces())
         cleaned.remove_unreferenced_vertices()
 
-        if remove_floaters:
+        if remove_floaters and len(cleaned.faces) <= 100000:
             cleaned = self._remove_floaters(cleaned)
 
         if repair_normals:
             try:
-                trimesh.repair.fix_winding(cleaned)
+                if len(cleaned.faces) <= 60000:
+                    trimesh.repair.fix_winding(cleaned)
                 trimesh.repair.fix_normals(cleaned)
             except Exception as exc:
                 log.debug("Normal repair warning: %s", exc)

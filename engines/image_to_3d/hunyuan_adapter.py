@@ -248,6 +248,7 @@ class HunyuanImageTo3DEngine:
         out_dir.mkdir(parents=True, exist_ok=True)
         safe_stem = self.core.files.sanitize_filename(src.stem, fallback="image")
         raw_glb = out_dir / f"RED_AI_{safe_stem}_{seed_val}.glb"
+        log.info("Exporting raw generated mesh (%d verts, %d faces) to %s", len(mesh.vertices), len(mesh.faces), raw_glb.name)
         mesh.export(str(raw_glb))
         if not raw_glb.is_file() or raw_glb.stat().st_size < 256:
             raise GenerationError("GLB export did not produce a valid file.", code="GLB_EXPORT_FAILED")
@@ -260,18 +261,18 @@ class HunyuanImageTo3DEngine:
         exports: Dict[str, Any] = {"glb": {"path": str(raw_glb), "format": "glb", "size_bytes": raw_glb.stat().st_size}}
         if process_geometry:
             formats = export_formats or list(self.core.config.get("geometry.default_export_formats", ["glb", "obj"]))
-            geom_res = self.core.geometry.process(
-                mesh_path=raw_glb,
-                output_path=raw_glb,
-                optimize=False,
-                generate_uvs=True,
-                export_formats=formats,
-            )
-            geometry_report = geom_res["after_stats"]
-            exports = geom_res["exports"]
-            final_path = Path(geom_res["mesh_path"])
+            log.info("Running fast geometry validation & export (%s)...", ", ".join(formats))
+            # Skip slow dense UV unwrapping on raw shape generation; Tab 4/5 handles UV & decimation on demand
+            geometry_report = self.core.geometry.inspect(mesh, fast=True)
+            for fmt in formats:
+                ext = fmt.lower()
+                if ext == "glb":
+                    continue
+                target = raw_glb.with_suffix(f".{ext}")
+                exports[ext] = self.core.geometry.export_mesh(mesh, target, fmt=ext)
 
         elapsed = round(time.perf_counter() - t0, 2)
+        log.info("Image-to-3D generation finished in %.2fs -> %s", elapsed, final_path.name)
         self.core.understanding.context.active_image_path = str(src)
         self.core.understanding.context.active_mesh_path = str(final_path)
 
