@@ -244,7 +244,10 @@ def _render_topbar_html(core) -> str:
     bl = core.blender_controller.status()
     ds = core.image_to_3d.availability()
     gpu_label = gpu.get("primary_gpu") or "CPU"
-    vram_label = f"{gpu.get('free_vram_gb', 0)}/{gpu.get('total_vram_gb', 0)} GB" if gpu.get("total_vram_gb") else "CPU"
+    used_gb = gpu.get("used_vram_gb", 0)
+    free_gb = gpu.get("free_vram_gb", 0)
+    total_gb = gpu.get("total_vram_gb", 0)
+    vram_label = f"Used {used_gb}/{total_gb} GB • {free_gb} free" if total_gb else "CPU"
     ds_pill = "<span class='m-pill ok'><span class='dot-live'></span>Hunyuan3D-2.1</span>" if (ds["shape_checkpoint"] and gpu.get("cuda_available")) else "<span class='m-pill warn'>Hunyuan3D-2.1</span>"
     bl_pill = "<span class='m-pill ok'><span class='dot-live'></span>Blender 5.1</span>" if bl["bridge_connected"] else "<span class='m-pill'>Blender 5.1</span>"
     ue_pill = "<span class='m-pill ok'><span class='dot-live'></span>Unreal Engine 5.8</span>"

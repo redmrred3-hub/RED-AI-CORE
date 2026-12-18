@@ -72,6 +72,7 @@ class HardwareMonitor:
             "nvidia_smi_devices": _probe_nvidia_smi(),
             "primary_gpu": None,
             "free_vram_gb": 0.0,
+            "used_vram_gb": 0.0,
             "total_vram_gb": 0.0,
         }
         try:
@@ -89,12 +90,16 @@ class HardwareMonitor:
                     free_b, total_b = torch.cuda.mem_get_info(idx)
                     alloc_b = torch.cuda.memory_allocated(idx)
                     reserved_b = torch.cuda.memory_reserved(idx)
+                    free_gb = round(free_b / (1024 ** 3), 2)
+                    total_gb = round(total_b / (1024 ** 3), 2)
+                    used_gb = round(max(0.0, total_gb - free_gb), 2)
                     devices.append(
                         {
                             "index": idx,
                             "name": torch.cuda.get_device_name(idx),
-                            "free_gb": round(free_b / (1024 ** 3), 2),
-                            "total_gb": round(total_b / (1024 ** 3), 2),
+                            "free_gb": free_gb,
+                            "used_gb": used_gb,
+                            "total_gb": total_gb,
                             "allocated_gb": round(alloc_b / (1024 ** 3), 2),
                             "reserved_gb": round(reserved_b / (1024 ** 3), 2),
                             "source": "torch.cuda",
@@ -104,6 +109,7 @@ class HardwareMonitor:
                 if devices:
                     info["primary_gpu"] = devices[0]["name"]
                     info["free_vram_gb"] = devices[0]["free_gb"]
+                    info["used_vram_gb"] = devices[0]["used_gb"]
                     info["total_vram_gb"] = devices[0]["total_gb"]
         except Exception as exc:
             info["torch_error"] = f"{type(exc).__name__}: {exc}"
@@ -112,6 +118,7 @@ class HardwareMonitor:
             smi0 = info["nvidia_smi_devices"][0]
             info["primary_gpu"] = smi0["name"]
             info["free_vram_gb"] = smi0["free_gb"]
+            info["used_vram_gb"] = smi0["used_gb"]
             info["total_vram_gb"] = smi0["total_gb"]
         return info
 

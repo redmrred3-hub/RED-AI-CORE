@@ -125,13 +125,14 @@ async function refreshHealth() {
   const gpuName = h.hardware.gpu.primary_gpu || "CPU Only";
   const vramFree = h.hardware.gpu.free_vram_gb || 0;
   const vramTotal = h.hardware.gpu.total_vram_gb || 0;
+  const vramUsed = h.hardware.gpu.used_vram_gb !== undefined ? h.hardware.gpu.used_vram_gb : Math.max(0, +(vramTotal - vramFree).toFixed(2));
 
   document.getElementById("envBadge").textContent = `ENV: ${env}`;
   document.getElementById("blenderBadge").textContent = `BLENDER 5.1: ${h.blender.bridge_connected ? "LIVE" : (h.blender.blender_detected ? "DETECTED" : "OFFLINE")}`;
   document.getElementById("sideGpuMeta").textContent = `GPU: ${gpuName}`;
   document.getElementById("sideVramMeta").textContent = vramTotal
-    ? `VRAM: ${vramFree}/${vramTotal} GB`
-    : `RAM: ${h.hardware.memory.ram_available_gb}/${h.hardware.memory.ram_total_gb} GB`;
+    ? `VRAM Used: ${vramUsed}/${vramTotal} GB`
+    : `RAM Used: ${h.hardware.memory.ram_used_gb}/${h.hardware.memory.ram_total_gb} GB`;
   document.getElementById("sideBlenderMeta").textContent = `Blender: ${h.blender.bridge_connected ? "Live" : (h.blender.blender_detected ? "5.1 Ready" : "Offline")} • UE 5.8`;
 
   const blDot = document.getElementById("pillBlenderDot");
@@ -151,9 +152,10 @@ async function refreshHealth() {
     const tiles = [
       ["Primary GPU", gpuName],
       ["CUDA Active", String(h.hardware.gpu.cuda_available)],
-      ["VRAM Free / Total", `${vramFree} / ${vramTotal} GB`],
+      ["VRAM Used / Total", `${vramUsed} / ${vramTotal} GB`],
+      ["VRAM Available (Free)", `${vramFree} GB`],
       ["PyTorch Alloc / Reserved", `${allocGb} / ${resGb} GB`],
-      ["RAM Free / Total", `${h.hardware.memory.ram_available_gb} / ${h.hardware.memory.ram_total_gb} GB`],
+      ["RAM Used / Total", `${h.hardware.memory.ram_used_gb} / ${h.hardware.memory.ram_total_gb} GB`],
       ["Workspace Disk", `${h.hardware.disk.workspace_used_gb} GB`],
       ["Blender 5.1", h.blender.bridge_connected ? "LIVE" : (h.blender.blender_detected ? "Detected" : "Offline")],
     ];

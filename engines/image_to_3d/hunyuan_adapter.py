@@ -70,7 +70,7 @@ def _extract_studio_matte(img: Image.Image) -> Image.Image:
 
 
 def _move_pipeline_device(pipeline: Any, device: str) -> None:
-    """Safely move Hunyuan3D pipeline and common submodules between GPU and CPU RAM."""
+    """Safely move Hunyuan3D pipeline and all nested nn.Module submodules between GPU and CPU RAM."""
     if getattr(pipeline, "_redai_cpu_offload", False):
         return
     try:
@@ -78,8 +78,15 @@ def _move_pipeline_device(pipeline: Any, device: str) -> None:
             pipeline.to(device)
     except Exception:
         pass
-    for attr in ("model", "vae", "conditioner", "image_processor"):
-        sub = getattr(pipeline, attr, None)
+    candidates = []
+    try:
+        candidates.extend(vars(pipeline).values())
+    except TypeError:
+        pass
+    comps = getattr(pipeline, "components", None)
+    if isinstance(comps, dict):
+        candidates.extend(comps.values())
+    for sub in candidates:
         if sub is not None and hasattr(sub, "to"):
             try:
                 sub.to(device)
