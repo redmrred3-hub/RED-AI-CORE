@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -28,15 +29,26 @@ def prepare_hunyuan_source(cfg: ConfigManager) -> Path:
     ds = cfg.dataset_paths()
     hunyuan_dir = ds["hunyuan_repo"]
     repo_url = str(cfg.get("datasets.hunyuan3d_repo_url", "https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1.git"))
-    commit = str(cfg.get("datasets.hunyuan3d_commit", "82920d6"))
+    commit = str(cfg.get("datasets.hunyuan3d_commit", "82920d643c0dc2f7bfd7255f45f62d386edfe60c"))
+    expected_pipeline = hunyuan_dir / "hy3dshape" / "hy3dshape" / "pipelines.py"
 
     hunyuan_dir.parent.mkdir(parents=True, exist_ok=True)
-    if not (hunyuan_dir / "hy3dshape").is_dir():
+    if not expected_pipeline.is_file():
+        if hunyuan_dir.exists():
+            print(f"Removing incomplete Hunyuan3D-2.1 folder at: {hunyuan_dir}")
+            shutil.rmtree(hunyuan_dir, ignore_errors=True)
         hunyuan_dir.mkdir(parents=True, exist_ok=True)
         run(["git", "init"], cwd=hunyuan_dir)
         run(["git", "remote", "add", "origin", repo_url], cwd=hunyuan_dir)
-        run(["git", "fetch", "--depth", "1", "origin", commit], cwd=hunyuan_dir)
-        run(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=hunyuan_dir)
+        try:
+            run(["git", "fetch", "--depth", "1", "origin", commit], cwd=hunyuan_dir)
+            run(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=hunyuan_dir)
+        except subprocess.CalledProcessError:
+            # Fallback if server/proxy disallows direct SHA fetch
+            run(["git", "fetch", "--depth", "50", "origin", "main"], cwd=hunyuan_dir)
+            run(["git", "checkout", "--detach", commit], cwd=hunyuan_dir)
+        if not expected_pipeline.is_file():
+            raise RuntimeError(f"Hunyuan3D-2.1 checkout incomplete; expected {expected_pipeline}")
     else:
         print(f"Using existing Hunyuan3D-2.1 source at: {hunyuan_dir}")
     return hunyuan_dir

@@ -35,6 +35,25 @@ def test_image_to_3d_input_validation(isolated_core, tmp_path: Path):
         isolated_core.image_to_3d.generate(bad_ext)
 
 
+def test_hunyuan_nested_package_import_layout(isolated_core, tmp_path: Path, monkeypatch):
+    import sys
+
+    repo_root = tmp_path / "third_party" / "Hunyuan3D-2.1"
+    pkg_dir = repo_root / "hy3dshape" / "hy3dshape"
+    pkg_dir.mkdir(parents=True)
+    (pkg_dir / "__init__.py").write_text("", encoding="utf-8")
+    (pkg_dir / "pipelines.py").write_text("class Hunyuan3DDiTFlowMatchingPipeline:\n    pass\n", encoding="utf-8")
+
+    # Purge any previously loaded hy3dshape module and verify real nested import layout works
+    for mod_name in [m for m in list(sys.modules) if m == "hy3dshape" or m.startswith("hy3dshape.")]:
+        monkeypatch.delitem(sys.modules, mod_name, raising=False)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+
+    assert isolated_core.image_to_3d.availability()["source_repo"] is True
+    cls = isolated_core.image_to_3d._import_pipeline_classes()
+    assert cls.__name__ == "Hunyuan3DDiTFlowMatchingPipeline"
+
+
 def test_image_to_3d_mocked_hunyuan_pipeline_and_oom_recovery(isolated_core, tmp_path: Path, monkeypatch):
     import sys
     import types

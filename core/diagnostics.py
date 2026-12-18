@@ -115,7 +115,7 @@ def run_system_diagnostics(
         "shape_checkpoint_exists": ds["shape_checkpoint"].is_file(),
         "shape_config_exists": ds["shape_config"].is_file(),
         "paint_dir_exists": ds["paint_dir"].is_dir(),
-        "repo_exists": ds["hunyuan_repo"].is_dir(),
+        "repo_exists": (ds["hunyuan_repo"] / "hy3dshape" / "hy3dshape" / "pipelines.py").is_file(),
         "dataset_root": str(ds["dataset_root"]),
         "repo_path": str(ds["hunyuan_repo"]),
         "gpu": gpu_report,

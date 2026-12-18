@@ -21,7 +21,7 @@ datasets:
   hunyuan3d_2_1_root: "/kaggle/input/datasets/volo000/red-ai-hunyuan3d-2-1-models/Hunyuan3D-2.1"
   hunyuan3d_repo_subpath: "third_party/Hunyuan3D-2.1"
   hunyuan3d_repo_url: "https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1.git"
-  hunyuan3d_commit: "82920d6"
+  hunyuan3d_commit: "82920d643c0dc2f7bfd7255f45f62d386edfe60c"
   shape_subfolder: "hunyuan3d-dit-v2-1"
   shape_checkpoint_name: "model.fp16.ckpt"
   shape_config_name: "config.yaml"

@@ -39,8 +39,9 @@ class HunyuanImageTo3DEngine:
         ds = self.core.config.dataset_paths()
         gpu = self.core.hardware.gpu_status()
         model_info = self.core.models.status().get(self.MODEL_NAME, {})
+        pipeline_file = ds["hunyuan_repo"] / "hy3dshape" / "hy3dshape" / "pipelines.py"
         return {
-            "source_repo": ds["hunyuan_repo"].is_dir(),
+            "source_repo": pipeline_file.is_file(),
             "dataset": ds["dataset_root"].is_dir(),
             "shape_checkpoint": ds["shape_checkpoint"].is_file(),
             "shape_config": ds["shape_config"].is_file(),
@@ -55,29 +56,30 @@ class HunyuanImageTo3DEngine:
     def _import_pipeline_classes(self):
         ds = self.core.config.dataset_paths()
         repo = ds["hunyuan_repo"]
-        if not repo.is_dir():
+        shape_pkg_root = repo / "hy3dshape"
+        pipeline_file = shape_pkg_root / "hy3dshape" / "pipelines.py"
+        if not pipeline_file.is_file():
             raise DatasetMissingError(
-                f"Hunyuan3D-2.1 source code not found at {repo}. Run scripts/kaggle_setup.py first.",
+                f"Hunyuan3D-2.1 source code is missing or incomplete at {repo} "
+                "(missing hy3dshape/hy3dshape/pipelines.py). Run: python scripts/kaggle_setup.py",
                 code="HUNYUAN_REPO_MISSING",
             )
-        for candidate in (repo, repo / "hy3dshape"):
-            if candidate.exists() and str(candidate) not in sys.path:
-                sys.path.insert(0, str(candidate))
+        # Ensure inner package root sits at sys.path[0] ahead of repo root (which has a top-level hy3dshape/ folder)
+        if str(repo) not in sys.path:
+            sys.path.append(str(repo))
+        if str(shape_pkg_root) in sys.path:
+            sys.path.remove(str(shape_pkg_root))
+        sys.path.insert(0, str(shape_pkg_root))
         try:
             from hy3dshape.pipelines import Hunyuan3DDiTFlowMatchingPipeline
 
             return Hunyuan3DDiTFlowMatchingPipeline
         except Exception as first:
-            try:
-                from pipelines import Hunyuan3DDiTFlowMatchingPipeline
-
-                return Hunyuan3DDiTFlowMatchingPipeline
-            except Exception as second:
-                raise DependencyError(
-                    f"Hunyuan3D-2.1 pipeline import failed ({first}; fallback: {second}). "
-                    "Verify pymeshlab, opencv-python-headless, scikit-image, transformers, diffusers, and einops.",
-                    code="HUNYUAN_IMPORT_FAILED",
-                ) from second
+            raise DependencyError(
+                f"Hunyuan3D-2.1 pipeline import failed ({first}). "
+                "Verify pymeshlab, opencv-python-headless, scikit-image, transformers, diffusers, and einops.",
+                code="HUNYUAN_IMPORT_FAILED",
+            ) from first
 
     def _load_pipeline(self):
         avail = self.availability()
