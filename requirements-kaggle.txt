@@ -1,4 +1,15 @@
-# Keep Kaggle's preinstalled CUDA-enabled PyTorch intact.
-gradio>=5.0,<7
-trimesh>=4.4,<5
+# RED AI Stage 1 runtime. Do not install/replace torch here:
+# Kaggle must already have a CUDA-enabled PyTorch build.
+transformers==4.46.0
+diffusers==0.30.0
+accelerate==1.1.1
+huggingface-hub==0.30.2
+safetensors==0.4.4
+numpy==1.24.4
+scipy==1.14.1
+einops==0.8.0
+omegaconf==2.3.0
+PyYAML==6.0.2
+trimesh==4.4.7
+gradio==5.33.0
 Pillow>=10,<13
