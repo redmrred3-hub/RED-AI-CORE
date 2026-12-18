@@ -1,0 +1,108 @@
+# RED AI — Master Configuration
+app:
+  name: "RED AI"
+  system_name: "RED AI CORE"
+  version: "1.0.0"
+  environment: "auto" # auto | kaggle | local
+  log_level: "INFO"
+
+paths:
+  # Default workspace resolves dynamically to repo root locally or /kaggle/working/RED_AI_CORE on Kaggle
+  workspace: ""
+  assets_dir: "assets"
+  model_library_dir: "model_library"
+  exports_dir: "exports"
+  storage_dir: "storage"
+  logs_dir: "logs"
+  backups_dir: "backups"
+  third_party_dir: "third_party"
+
+datasets:
+  hunyuan3d_2_1_root: "/kaggle/input/datasets/volo000/red-ai-hunyuan3d-2-1-models/Hunyuan3D-2.1"
+  hunyuan3d_repo_subpath: "third_party/Hunyuan3D-2.1"
+  hunyuan3d_repo_url: "https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1.git"
+  hunyuan3d_commit: "82920d6"
+  shape_subfolder: "hunyuan3d-dit-v2-1"
+  shape_checkpoint_name: "model.fp16.ckpt"
+  shape_config_name: "config.yaml"
+  paint_subfolder: "hunyuan3d-paint-pbr-v2-1"
+
+gpu:
+  min_shape_vram_gb: 9.5
+  min_paint_vram_gb: 15.5
+  min_t2i_vram_gb: 5.5
+  enable_cpu_offload_below_vram_gb: 16.0
+  low_vram_mode: true
+  staged_execution: true
+  clear_cache_between_stages: true
+
+generation:
+  default_steps: 30
+  default_guidance: 5.0
+  default_octree_resolution: 256
+  default_num_chunks: 8000
+  default_seed: 1234
+  enable_background_removal: true
+  text_to_image:
+    enabled: true
+    model_id: "stabilityai/sdxl-turbo"
+    fallback_model_id: "runwayml/stable-diffusion-v1-5"
+    steps: 4
+    guidance_scale: 0.0
+    width: 512
+    height: 512
+    allow_procedural_fallback: true
+
+geometry:
+  target_max_faces: 100000
+  min_faces_valid: 4
+  repair_normals: true
+  remove_degenerate_faces: true
+  remove_duplicate_vertices: true
+  auto_uv_unwrap: true
+  default_export_formats:
+    - "glb"
+    - "obj"
+
+materials:
+  prefer_hunyuan_paint: true
+  fallback_to_procedural_pbr: true
+  default_texture_resolution: 1024
+  default_preset: "metallic_armor"
+
+blender:
+  target_version: "5.1"
+  executable_path: ""
+  host: "127.0.0.1"
+  port: 9876
+  connect_timeout_sec: 5.0
+  command_timeout_sec: 120.0
+  auto_launch_headless: false
+  require_confirmation_for_destructive: true
+  allowed_export_formats:
+    - "glb"
+    - "fbx"
+    - "obj"
+    - "stl"
+
+unreal:
+  target_version: "5.8"
+  unit_scale_cm: 100.0
+  prefer_format: "fbx"
+  enforce_naming_prefix: true
+  static_mesh_prefix: "SM_"
+  material_prefix: "M_"
+  texture_prefix: "T_"
+  max_recommended_triangles: 250000
+
+storage:
+  kaggle_working_limit_gb: 20.0
+  disk_warning_threshold_pct: 80.0
+  auto_checkpoint_interval_sec: 60
+  max_backups_retained: 10
+
+browser:
+  host: "0.0.0.0"
+  port: 7860
+  share_on_kaggle: true
+  theme: "dark_cyber_red_blue"

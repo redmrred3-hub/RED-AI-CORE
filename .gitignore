@@ -1,0 +1,59 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Third-party cloned repos & downloaded caches
+third_party/
+*.ckpt
+*.safetensors
+*.pt
+*.pth
+*.bin
+*.onnx
+
+# Runtime outputs, logs, DBs, backups (keep directory markers)
+logs/*.log
+logs/*.jsonl
+logs/*.json
+!logs/.gitkeep
+backups/*
+!backups/.gitkeep
+exports/*
+!exports/.gitkeep
+!exports/__init__.py
+!exports/unreal_exporter.py
+model_library/catalog.db
+model_library/assets/
+!model_library/.gitkeep
+!model_library/__init__.py
+!model_library/library_manager.py
+storage/*.db
+storage/*.json
+storage/checkpoints/
+storage/temp/
+!storage/.gitkeep
+!storage/__init__.py
+!storage/recovery_manager.py
+output/
+
+# Secrets & IDE
+.env
+.env.*
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

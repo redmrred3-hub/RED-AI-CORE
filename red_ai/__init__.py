@@ -1,2 +1,2 @@
-"""RED AI Stage 1 package."""
-__version__ = "0.1.0"
+"""RED AI package (compatibility facade delegating to RED AI CORE)."""
+__version__ = "1.0.0"
