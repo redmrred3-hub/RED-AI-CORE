@@ -125,13 +125,20 @@ class HunyuanImageTo3DEngine:
             )
 
         free_vram = float(avail.get("free_vram_gb", 0.0))
-        offload_threshold = float(self.core.config.get("gpu.enable_cpu_offload_below_vram_gb", 16.0))
+        offload_threshold = float(self.core.config.get("gpu.enable_cpu_offload_below_vram_gb", 10.5))
         if free_vram < offload_threshold and hasattr(pipeline, "enable_model_cpu_offload"):
             try:
                 pipeline.enable_model_cpu_offload()
                 log.info("Enabled Hunyuan3D model CPU offload for %.2f GB VRAM environment.", free_vram)
             except Exception as exc:
                 log.warning("Could not enable model CPU offload: %s", exc)
+
+        if bool(self.core.config.get("generation.enable_flashvdm", True)) and hasattr(pipeline, "enable_flashvdm"):
+            try:
+                pipeline.enable_flashvdm(enabled=True, mc_algo="mc", replace_vae=False)
+                log.info("Enabled FlashVDM hierarchical volume decoding (mc_algo=mc, replace_vae=False).")
+            except Exception as exc:
+                log.warning("Could not enable FlashVDM decoder (%s); using default volume decoder.", exc)
 
         return pipeline
 
@@ -181,10 +188,10 @@ class HunyuanImageTo3DEngine:
                 code="UNSUPPORTED_IMAGE",
             )
 
-        steps_val = int(steps or self.core.config.get("generation.default_steps", 30))
+        steps_val = int(steps or self.core.config.get("generation.default_steps", 25))
         guidance_val = float(guidance if guidance is not None else self.core.config.get("generation.default_guidance", 5.0))
         octree_val = int(octree_resolution or self.core.config.get("generation.default_octree_resolution", 256))
-        chunks_val = int(num_chunks or self.core.config.get("generation.default_num_chunks", 8000))
+        chunks_val = int(num_chunks or self.core.config.get("generation.default_num_chunks", 64000))
         seed_val = int(seed if seed is not None else self.core.config.get("generation.default_seed", 1234))
         rembg_flag = bool(
             self.core.config.get("generation.enable_background_removal", True)

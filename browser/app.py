@@ -169,7 +169,7 @@ def build_gradio_interface():
                 with gr.Row():
                     with gr.Column(scale=1):
                         i_img = gr.Image(label="Input Image", type="filepath")
-                        i_steps = gr.Slider(15, 50, value=30, step=5, label="Steps")
+                        i_steps = gr.Slider(10, 50, value=25, step=5, label="Steps")
                         i_cfg = gr.Slider(1.0, 8.0, value=5.0, step=0.5, label="Guidance")
                         i_oct = gr.Radio([192, 256, 320, 384], value=256, label="Octree Resolution")
                         i_seed = gr.Number(value=1234, label="Seed")

@@ -31,7 +31,7 @@ class RecoveryManager:
         fn: Callable[..., Any],
         kwargs: Dict[str, Any],
         fallback_octree_resolution: int = 192,
-        fallback_num_chunks: int = 4000,
+        fallback_num_chunks: int = 32000,
     ) -> Tuple[Any, Dict[str, Any]]:
         """Execute a GPU callable, retrying once with conservative VRAM settings if OOM occurs."""
         recovery_meta: Dict[str, Any] = {"recovered": False, "attempts": 1, "notes": []}
