@@ -1,72 +1,64 @@
-# RED AI CORE — Stage 1
+# RED AI CORE
 
-Private central repository for RED AI. Stage 1 is an image-to-3D workflow designed for a Kaggle GPU notebook.
+**RED AI** is a modular AI-powered 3D creation, mesh processing, PBR material generation, Unreal Engine 5.8 preparation, and Blender 5.1 automation platform.
 
-## What is in this first build
+---
 
-- Gradio browser interface with image upload and 3D preview.
-- Hunyuan3D-2.1 image-to-shape backend.
-- GLB export into the Kaggle working directory.
-- Runtime diagnostics for Python, PyTorch, CUDA, GPU memory and expected dataset files.
-- Lazy model loading: opening the app and refreshing diagnostics does not load the large model.
-- Setup downloads Hunyuan source code only. It does not download model weights.
+## Architecture Overview (All 12 Stages)
 
-## Current scope limits
+| Stage | Subsystem | Directory / Entry Point | Responsibility |
+| :--- | :--- | :--- | :--- |
+| **1** | RED AI CORE | [core/](core/), [config/](config/) | Initialization, YAML/env configuration, GPU/RAM/disk monitoring, lazy staged model lifecycle, task queue, structured logs, OOM recovery |
+| **2** | AI Understanding Engine | [intelligence/](intelligence/) | Natural-language intent classification, style/dimension/material extraction, session context tracking, model selection, output validation |
+| **3** | Text-to-3D Pipeline | [engines/text_to_3d/](engines/text_to_3d/) | Staged Text-to-Image (`diffusers`) → Hunyuan3D-2.1 on CUDA GPU, with an explicitly labeled CPU parametric fallback |
+| **4** | Image-to-3D (Hunyuan3D-2.1) | [engines/image_to_3d/](engines/image_to_3d/) | Lazy adapter for Tencent `Hunyuan3D-2.1` reusing `/kaggle/input/.../Hunyuan3D-2.1` weights without duplicate downloads |
+| **5** | 3D Geometry Engine | [engines/geometry/](engines/geometry/) | Mesh inspection, NaN/floater/degenerate repair, normal fixing, UV generation (`xatlas` / box projection), decimation, validated GLB/OBJ/PLY/STL export |
+| **6** | PBR Texture & Material Engine | [engines/texture/](engines/texture/) | Staged `Hunyuan3D-Paint` adapter (when VRAM & extensions are met) + UV-aware procedural PBR map generator & `pygltflib` GLB packer |
+| **7** | Browser Studio & Gradio UI | [browser/](browser/) | Dark futuristic RED/BLUE Web Studio (`browser/server.py`) + Gradio 5/6 Kaggle share launcher (`browser/app.py`) covering all 10 sections |
+| **8** | Blender 5.1 Intelligence | [blender/operations/](blender/operations/), [blender/validation/](blender/validation/) | Natural-language → allowlisted `bpy` actions with strict parameter validation and destructive confirmation gates |
+| **9** | Blender 5.1 Controller & Bridge | [blender/controller/](blender/controller/), [blender/communication/](blender/communication/) | Blender detection, TCP JSON socket bridge (`bpy.app.timers` main-thread execution), headless/GUI launch, queue & recovery |
+| **10** | Unreal Engine 5.8 Exporter | [exports/unreal_exporter.py](exports/unreal_exporter.py) | `SM_`/`M_` naming conventions, meter→cm scale validation, UV/triangle checks, GLB/OBJ (+ FBX via Blender), UE 5.8 import report |
+| **11** | Model Library | [model_library/](model_library/) | SQLite catalog + JSON sidecars, project folders, SHA256 asset metadata, search, export history |
+| **12** | Automation & Recovery | [storage/](storage/) | Atomic checkpoints, explicit SHA256-verified ZIP backups, Zip-Slip-safe restore, Kaggle temporary 20 GB disk monitoring |
 
-- The supplied Hunyuan3D-2.1 shape checkpoint is image-conditioned. Text-to-3D is not implemented in this build.
-- Texture generation is not included. It needs the separate paint model and additional GPU memory.
-- This is the first source-code build. It has **not yet been run inside your Kaggle session**, so the first Kaggle test is still required before calling Stage 1 verified.
-- The existing extensionless `RED-AI-CORE` starter notebook has been left unchanged.
+---
 
-## Kaggle setup
+## Quick Start
 
-1. Open the Kaggle notebook that has the Hunyuan3D dataset attached.
-2. Enable a GPU accelerator.
-3. Pull/clone this private repository into `/kaggle/working/RED_AI_CORE`. Kaggle must have read access to the private repo. If you use a token, store it in Kaggle Secrets, never in notebook code or chat.
-4. In a notebook cell, run:
+### 1. Kaggle GPU Notebook (Tesla T4, 14.56 GB VRAM)
 
-```python
-%cd /kaggle/working/RED_AI_CORE
-!pip install -r requirements-kaggle.txt
-!python scripts/kaggle_setup.py
-!python -m red_ai.diagnostics
-!python browser/app.py
+Open `scripts/RED_AI_Kaggle_Runner.ipynb` on Kaggle with **GPU T4**, **Internet**, and dataset `volo000/red-ai-hunyuan3d-2-1-models` attached (or run the equivalent commands):
+
+```bash
+pip install -r requirements-kaggle.txt
+python scripts/kaggle_setup.py
+python scripts/health_check.py
+python browser/app.py --share
 ```
 
-The setup script clones the official Hunyuan3D-2.1 source repository into `third_party/` if it is not already present. It does not install the full upstream requirements or compile optional custom CUDA extensions; this is deliberate so it does not silently replace Kaggle's CUDA-enabled PyTorch. If the backend reports a missing Python package, we will install only the missing compatible dependency based on the Kaggle error.
+> **Note:** `requirements-kaggle.txt` intentionally omits `torch`/`torchvision` so Kaggle's preinstalled CUDA PyTorch build is preserved.
 
-The app prints a Gradio share URL. Open that URL to use RED AI.
+### 2. Local Windows 11 Workstation (Blender 5.1.1 & Browser Studio)
 
-## Expected dataset layout
+```powershell
+.\scripts\install_local.ps1
+.\.venv\Scripts\python.exe browser\server.py
+```
 
-Configured dataset root:
+Open `http://127.0.0.1:7860` to launch the dark futuristic RED AI Web Studio.
 
-`/kaggle/input/datasets/volo000/red-ai-hunyuan3d-2-1-models/Hunyuan3D-2.1`
+To connect live **Blender 5.1.1**, run inside Blender (or let `BlenderController` launch it when `BLENDER_EXECUTABLE` is configured):
 
-Expected shape files:
+```powershell
+blender --python blender\communication\bridge_server.py
+```
 
-- `hunyuan3d-dit-v2-1/model.fp16.ckpt`
-- `hunyuan3d-dit-v2-1/config.yaml`
+---
 
-If Kaggle mounts the dataset elsewhere, set `RED_AI_HUNYUAN_DATASET` before starting the app. The code only checks the two expected file paths; it does not scan or modify `/kaggle/input`.
+## Verification & Honesty Notes
 
-## Output
-
-- Models: `/kaggle/working/RED_AI_CORE/output`
-- Logs: `/kaggle/working/RED_AI_CORE/logs`
-
-Kaggle working files are temporary until saved as a Kaggle notebook version or copied to persistent storage.
-
-## Next milestones
-
-1. Run diagnostics without loading model weights.
-2. Test one image-to-3D generation and inspect the GLB preview.
-3. Fix any runtime/API mismatches found by the actual Kaggle test.
-4. Only after Stage 1 is stable, add text-to-3D, texture generation and later Blender control.
-
-## Preservation rules
-
-- Never modify the attached dataset in `/kaggle/input`.
-- Do not load large weights during Core initialization.
-- Keep credentials out of Git history.
-- Kaggle notebook versions and project-file backups are separate recovery mechanisms.
+- The original extensionless `RED-AI-CORE` notebook has been preserved untouched.
+- Hunyuan3D-2.1 shape weights (`hunyuan3d-dit-v2-1`) are image-conditioned, **not** text-conditioned; Text-to-3D runs a two-stage `Text → Image → 3D` workflow on GPU or an explicitly tagged `procedural_offline_synthesizer` fallback on CPU.
+- Hunyuan3D-Paint requires compiled C++/CUDA extensions (`custom_rasterizer`, `mesh_inpaint_processor`), paint weights, and >15.5 GB VRAM; when unavailable on T4, RED AI explicitly reports the gap and uses its UV-aware procedural PBR map packer.
+- Unreal Engine 5.8 integration produces validated asset bundles and import manifests; no live Unreal Editor RPC control is claimed.
+- See [documentation/COMPATIBILITY_AND_HARDWARE.md](documentation/COMPATIBILITY_AND_HARDWARE.md) and [documentation/VERIFICATION_STATUS.md](documentation/VERIFICATION_STATUS.md) for detailed checks.
