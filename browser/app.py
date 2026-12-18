@@ -87,6 +87,7 @@ def build_gradio_interface():
                 octree_resolution=int(octree),
                 seed=int(seed),
                 remove_background=bool(rembg),
+                export_formats=["glb"],
             )
             return res["glb_path"], json.dumps(res, indent=2)
         except RedAIError as exc:
@@ -262,6 +263,13 @@ def main():
         launch_kwargs["theme"] = gr.themes.Base()
     if "css" not in inspect.signature(gr.Blocks.__init__).parameters and "css" in launch_params:
         launch_kwargs["css"] = RED_AI_CSS
+
+    if hasattr(demo, "queue"):
+        q_params = inspect.signature(demo.queue).parameters
+        q_kwargs = {"max_size": 16}
+        if "default_concurrency_limit" in q_params:
+            q_kwargs["default_concurrency_limit"] = 1
+        demo.queue(**q_kwargs)
 
     demo.launch(**launch_kwargs)
 
