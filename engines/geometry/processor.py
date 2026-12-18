@@ -134,16 +134,15 @@ class MeshProcessingEngine:
         return trimesh.util.concatenate(kept)
 
     @staticmethod
-    def generate_uvs(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
-        """Generate clean per-face triplanar/box-projected UVs (or xatlas charts if installed)."""
-        # Unweld vertices slightly only if needed to avoid UV stretching across sharp 90-degree edges
+    def generate_uvs(mesh: trimesh.Trimesh, allow_xatlas: bool = True) -> trimesh.Trimesh:
+        """Generate clean per-face triplanar/box-projected UVs (or xatlas charts if allowed & <= 45k faces)."""
         verts = np.asarray(mesh.vertices, dtype=np.float64)
         faces = np.asarray(mesh.faces, dtype=np.int64)
         if len(verts) == 0 or len(faces) == 0:
             return mesh
 
-        # Use xatlas only for reasonably decimated meshes; xatlas can stall 10+ minutes on >45k Marching Cubes faces
-        if len(faces) <= 45000:
+        # Use xatlas only when explicitly allowed and face count <= 45k; otherwise fast NumPy box projection runs in <0.2s
+        if allow_xatlas and len(faces) <= 45000:
             try:
                 import xatlas
 

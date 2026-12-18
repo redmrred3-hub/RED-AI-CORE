@@ -219,3 +219,77 @@ def pack_pbr_glb(
 
     gltf.save(str(output_glb))
     return output_glb
+
+
+def project_image_to_glb(
+    mesh: trimesh.Trimesh,
+    image_path: Path | str,
+    output_glb: Path | str,
+    material_name: str = "M_Projected_Preview",
+) -> Path:
+    """Project a front-view reference image onto a mesh via planar UVs and embed it as baseColorTexture.
+
+    Note: This is an orthographic preview projection (not Hunyuan3D-Paint multiview generation).
+    """
+    img_path = Path(image_path)
+    out_glb = Path(output_glb)
+    out_glb.parent.mkdir(parents=True, exist_ok=True)
+
+    img = Image.open(img_path).convert("RGBA")
+    arr = np.array(img)
+    alpha = arr[..., 3]
+    fg_mask = alpha > 64
+    if fg_mask.any():
+        ys, xs = np.where(fg_mask)
+        y0, y1 = int(ys.min()), int(ys.max()) + 1
+        x0, x1 = int(xs.min()), int(xs.max()) + 1
+        crop = arr[y0:y1, x0:x1]
+        fg_pixels = crop[crop[..., 3] > 64][:, :3]
+        fill_rgb = np.median(fg_pixels, axis=0).astype(np.uint8) if len(fg_pixels) else np.array([128, 128, 128], dtype=np.uint8)
+        rgb = crop[..., :3].copy()
+        rgb[crop[..., 3] <= 64] = fill_rgb
+        tex_img = Image.fromarray(rgb, mode="RGB")
+    else:
+        tex_img = img.convert("RGB")
+
+    # Resize huge images reasonably for compact GLB payload
+    if max(tex_img.size) > 1024:
+        tex_img.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+
+    tex_path = out_glb.with_suffix(".projected_albedo.png")
+    tex_img.save(str(tex_path))
+
+    verts = np.asarray(mesh.vertices, dtype=np.float64)
+    bmin = verts.min(axis=0)
+    bspan = np.maximum(verts.max(axis=0) - bmin, 1e-6)
+    u = np.clip((verts[:, 0] - bmin[0]) / bspan[0], 0.005, 0.995)
+    v = np.clip((verts[:, 1] - bmin[1]) / bspan[1], 0.005, 0.995)
+    uvs = np.stack([u, v], axis=-1).astype(np.float32)
+
+    projected = mesh.copy()
+    projected.visual = trimesh.visual.TextureVisuals(uv=uvs)
+
+    buf = BytesIO()
+    projected.export(buf, file_type="glb")
+    temp_path = out_glb.with_suffix(".tmp_proj.glb")
+    temp_path.write_bytes(buf.getvalue())
+    try:
+        gltf = pygltflib.GLTF2().load(str(temp_path))
+    finally:
+        if temp_path.exists():
+            temp_path.unlink()
+
+    gltf.images = [pygltflib.Image(uri=_png_data_uri(tex_path))]
+    gltf.textures = [pygltflib.Texture(source=0)]
+    pbr = pygltflib.PbrMetallicRoughness(
+        baseColorFactor=[1.0, 1.0, 1.0, 1.0],
+        metallicFactor=0.05,
+        roughnessFactor=0.72,
+        baseColorTexture=pygltflib.TextureInfo(index=0),
+    )
+    gltf.materials = [pygltflib.Material(name=material_name, pbrMetallicRoughness=pbr)]
+    for mesh_obj in gltf.meshes or []:
+        for prim in mesh_obj.primitives:
+            prim.material = 0
+    gltf.save(str(out_glb))
+    return out_glb

@@ -182,6 +182,7 @@ class HunyuanImageTo3DEngine:
         seed: Optional[int] = None,
         remove_background: Optional[bool] = None,
         process_geometry: bool = True,
+        project_colors: bool = False,
         export_formats: Optional[list[str]] = None,
         task_id: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -254,7 +255,12 @@ class HunyuanImageTo3DEngine:
         out_dir.mkdir(parents=True, exist_ok=True)
         safe_stem = self.core.files.sanitize_filename(src.stem, fallback="image")
         raw_glb = out_dir / f"RED_AI_{safe_stem}_{seed_val}.glb"
-        log.info("Exporting raw generated mesh (%d verts, %d faces) to %s", len(mesh.vertices), len(mesh.faces), raw_glb.name)
+
+        # Always generate fast box UV coordinates (~0.16s) so Blender & Material engines receive UVMap immediately
+        log.info("Generating fast box UVs for generated mesh (%d faces)...", len(mesh.faces))
+        mesh = self.core.geometry.generate_uvs(mesh, allow_xatlas=False)
+
+        log.info("Exporting generated mesh (%d verts, %d faces) to %s", len(mesh.vertices), len(mesh.faces), raw_glb.name)
         mesh.export(str(raw_glb))
         if not raw_glb.is_file() or raw_glb.stat().st_size < 256:
             raise GenerationError("GLB export did not produce a valid file.", code="GLB_EXPORT_FAILED")
@@ -268,7 +274,6 @@ class HunyuanImageTo3DEngine:
         if process_geometry:
             formats = export_formats or list(self.core.config.get("geometry.default_export_formats", ["glb", "obj"]))
             log.info("Running fast geometry validation & export (%s)...", ", ".join(formats))
-            # Skip slow dense UV unwrapping on raw shape generation; Tab 4/5 handles UV & decimation on demand
             geometry_report = self.core.geometry.inspect(mesh, fast=True)
             for fmt in formats:
                 ext = fmt.lower()
@@ -276,6 +281,23 @@ class HunyuanImageTo3DEngine:
                     continue
                 target = raw_glb.with_suffix(f".{ext}")
                 exports[ext] = self.core.geometry.export_mesh(mesh, target, fmt=ext)
+
+        color_mode = "shape_only_with_uvs"
+        if project_colors:
+            # Save the background-removed RGBA cutout temporarily so projection uses the clean foreground
+            cutout_path = out_dir / f"RED_AI_{safe_stem}_{seed_val}_cutout.png"
+            prepared_image.save(str(cutout_path))
+            proj_glb = out_dir / f"RED_AI_{safe_stem}_{seed_val}_colored.glb"
+            tex_res = self.core.texture.apply_material(
+                mesh_path=raw_glb,
+                image_path=cutout_path,
+                output_path=proj_glb,
+                prefer_hunyuan_paint=False,
+                project_image_colors=True,
+            )
+            final_path = Path(tex_res["glb_path"])
+            exports["glb"] = {"path": str(final_path), "format": "glb", "size_bytes": final_path.stat().st_size}
+            color_mode = "image_projection_preview"
 
         elapsed = round(time.perf_counter() - t0, 2)
         log.info("Image-to-3D generation finished in %.2fs -> %s", elapsed, final_path.name)
@@ -290,6 +312,7 @@ class HunyuanImageTo3DEngine:
             prompt=f"Image-to-3D from {src.name}",
             metadata={
                 "engine": "Hunyuan3D-2.1",
+                "color_mode": color_mode,
                 "steps": steps_val,
                 "guidance": guidance_val,
                 "octree_resolution": octree_val,
@@ -305,11 +328,15 @@ class HunyuanImageTo3DEngine:
         return {
             "asset_id": asset_record["asset_id"],
             "engine": "Hunyuan3D-2.1",
+            "color_mode": color_mode,
             "mesh_path": str(final_path),
             "glb_path": str(exports.get("glb", {}).get("path", final_path)),
             "exports": exports,
             "duration_sec": elapsed,
             "recovery": recovery_info,
             "geometry": geometry_report,
-            "message": f"Generated {final_path.name} in {elapsed}s via Hunyuan3D-2.1 (shape-only; UV-unwrapped).",
+            "message": (
+                f"Generated {final_path.name} in {elapsed}s via Hunyuan3D-2.1 "
+                f"(UVMap included; color_mode={color_mode})."
+            ),
         }

@@ -191,6 +191,7 @@ window.addEventListener("DOMContentLoaded", () => {
     fd.append("octree_resolution", document.getElementById("i23dOctree").value);
     fd.append("seed", document.getElementById("i23dSeed").value);
     fd.append("remove_background", document.getElementById("i23dRembg").checked);
+    fd.append("project_colors", document.getElementById("i23dProjColor").checked);
     const res = await api("/api/generate/image", { method: "POST", body: fd });
     document.getElementById("i23dResult").textContent = JSON.stringify(res, null, 2);
     setActiveMesh(res.glb_path || res.mesh_path);

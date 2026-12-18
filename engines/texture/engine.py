@@ -11,6 +11,7 @@ from engines.texture.pbr_generator import (
     MATERIAL_PRESETS,
     generate_pbr_texture_maps,
     pack_pbr_glb,
+    project_image_to_glb,
     resolve_preset_name,
 )
 
@@ -119,6 +120,7 @@ class MaterialTextureEngine:
         output_path: Optional[Path | str] = None,
         resolution: Optional[int] = None,
         prefer_hunyuan_paint: Optional[bool] = None,
+        project_image_colors: bool = False,
     ) -> Dict[str, Any]:
         src = Path(mesh_path)
         geom = self.core.geometry
@@ -137,6 +139,22 @@ class MaterialTextureEngine:
             except Exception as exc:
                 log.warning("Hunyuan3D-Paint failed (%s); falling back to UV-aware PBR maps.", exc)
                 paint_status["runtime_error"] = f"{type(exc).__name__}: {exc}"
+
+        if project_image_colors and image_path and Path(image_path).is_file():
+            final_glb = project_image_to_glb(mesh=mesh, image_path=Path(image_path), output_glb=out_glb)
+            self.core.understanding.context.active_mesh_path = str(final_glb)
+            self.core.logs.record_event("texture", "project_image_colors", "ok", {"output": str(final_glb)})
+            return {
+                "engine": "RED_AI_Image_Projection_Preview",
+                "paint_used": False,
+                "projection_used": True,
+                "paint_status": paint_status,
+                "preset": "image_projection_preview",
+                "texture_maps": {"albedo": str(final_glb.with_suffix(".projected_albedo.png"))},
+                "mesh_path": str(final_glb),
+                "glb_path": str(final_glb),
+                "size_bytes": final_glb.stat().st_size,
+            }
 
         # Ensure mesh has valid UVs before binding PBR textures
         inspected = geom.inspect(mesh)

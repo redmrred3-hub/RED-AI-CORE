@@ -76,7 +76,7 @@ def build_gradio_interface():
         except RedAIError as exc:
             raise gr.Error(str(exc))
 
-    def _run_image3d(image, steps: int, guidance: float, octree: int, seed: int, rembg: bool):
+    def _run_image3d(image, steps: int, guidance: float, octree: int, seed: int, rembg: bool, project_colors: bool):
         if image is None:
             raise gr.Error("Upload an input image first.")
         try:
@@ -87,6 +87,7 @@ def build_gradio_interface():
                 octree_resolution=int(octree),
                 seed=int(seed),
                 remove_background=bool(rembg),
+                project_colors=bool(project_colors),
                 export_formats=["glb"],
             )
             return res["glb_path"], json.dumps(res, indent=2)
@@ -110,12 +111,20 @@ def build_gradio_interface():
         except Exception as exc:
             raise gr.Error(f"{type(exc).__name__}: {exc}")
 
-    def _apply_material(mesh_file, preset: str, prompt: str, res_px: int):
+    def _apply_material(mesh_file, preset: str, prompt: str, res_px: int, ref_image, project_img_colors: bool):
         target = _resolve_file(mesh_file) or core.understanding.context.active_mesh_path
         if not target:
             raise gr.Error("Generate or select a 3D model first.")
+        img_target = _resolve_file(ref_image) or core.understanding.context.active_image_path
         try:
-            res = core.texture.apply_material(mesh_path=target, preset=preset, prompt=prompt, resolution=int(res_px))
+            res = core.texture.apply_material(
+                mesh_path=target,
+                preset=preset,
+                prompt=prompt,
+                image_path=img_target,
+                resolution=int(res_px),
+                project_image_colors=bool(project_img_colors),
+            )
             return res["glb_path"], json.dumps(res, indent=2)
         except Exception as exc:
             raise gr.Error(f"{type(exc).__name__}: {exc}")
@@ -191,11 +200,15 @@ def build_gradio_interface():
                         i_oct = gr.Radio([192, 256, 320, 384], value=256, label="Octree Resolution")
                         i_seed = gr.Number(value=1234, label="Seed")
                         i_rembg = gr.Checkbox(value=True, label="Remove Background (RGB)")
+                        i_proj_color = gr.Checkbox(
+                            value=True,
+                            label="Project Input Image Colors (Fast Preview — Hunyuan3D-Paint weights not in shape dataset)",
+                        )
                         i_btn = gr.Button("Generate Hunyuan3D-2.1 Shape", variant="primary")
                         i_status = gr.Code(label="Result", language="json")
                     with gr.Column(scale=2):
                         i_model = gr.Model3D(label="Generated 3D Shape", height=500)
-                i_btn.click(_run_image3d, [i_img, i_steps, i_cfg, i_oct, i_seed, i_rembg], [i_model, i_status])
+                i_btn.click(_run_image3d, [i_img, i_steps, i_cfg, i_oct, i_seed, i_rembg, i_proj_color], [i_model, i_status])
 
             with gr.Tab("4. 3D Preview & UE 5.8 Export"):
                 p_file = gr.File(label="Mesh File (optional — uses active mesh if blank)")
@@ -215,6 +228,8 @@ def build_gradio_interface():
 
             with gr.Tab("5. Materials"):
                 m_file = gr.File(label="Mesh File (optional — uses active mesh if blank)")
+                m_img = gr.Image(label="Reference Image (optional — uses active image if blank)", type="filepath")
+                m_proj = gr.Checkbox(value=False, label="Project Reference Image Colors instead of PBR Preset")
                 m_preset = gr.Dropdown(choices=list(MATERIAL_PRESETS.keys()), value="brushed_steel", label="PBR Preset")
                 m_prompt = gr.Textbox(label="Material Prompt", placeholder="weathered olive military armor")
                 m_res = gr.Radio([512, 1024], value=512, label="Texture Map Resolution")
@@ -222,7 +237,7 @@ def build_gradio_interface():
                 with gr.Row():
                     m_model = gr.Model3D(label="Textured PBR Preview", height=480)
                     m_out = gr.Code(label="Material Report", language="json")
-                m_btn.click(_apply_material, [m_file, m_preset, m_prompt, m_res], [m_model, m_out])
+                m_btn.click(_apply_material, [m_file, m_preset, m_prompt, m_res, m_img, m_proj], [m_model, m_out])
 
             with gr.Tab("6. Model Library"):
                 lib_q = gr.Textbox(label="Search Library")

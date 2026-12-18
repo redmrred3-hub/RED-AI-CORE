@@ -138,11 +138,12 @@ def create_app(core_instance=None) -> FastAPI:
     @app.post("/api/generate/image")
     async def api_generate_image(
         file: UploadFile = File(...),
-        steps: int = Form(30),
+        steps: int = Form(25),
         guidance: float = Form(5.0),
         octree_resolution: int = Form(256),
         seed: int = Form(1234),
         remove_background: bool = Form(True),
+        project_colors: bool = Form(True),
     ):
         assets_dir = core.config.path("assets_dir") / "uploads"
         assets_dir.mkdir(parents=True, exist_ok=True)
@@ -160,6 +161,7 @@ def create_app(core_instance=None) -> FastAPI:
                 octree_resolution=octree_resolution,
                 seed=seed,
                 remove_background=remove_background,
+                project_colors=project_colors,
             )
         except RedAIError as exc:
             raise HTTPException(status_code=400, detail={"error": str(exc), "code": exc.code, "uploaded_image": str(dest)})

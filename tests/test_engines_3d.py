@@ -90,6 +90,39 @@ def test_image_to_3d_mocked_hunyuan_pipeline_and_oom_recovery(isolated_core, tmp
     assert res["recovery"]["fallback_params"]["octree_resolution"] == 192
     assert Path(res["glb_path"]).is_file()
     assert res["geometry"]["valid_geometry"] is True
+    assert res["geometry"]["has_uvs"] is True
+
+    gltf = pygltflib.GLTF2().load(res["glb_path"])
+    assert gltf.meshes[0].primitives[0].attributes.TEXCOORD_0 is not None
+
+
+def test_image_to_3d_color_projection_preview(isolated_core, tmp_path: Path, monkeypatch):
+    import sys
+    import types
+
+    img_path = tmp_path / "wolf.png"
+    Image.new("RGBA", (128, 128), (110, 120, 140, 255)).save(img_path)
+    sample_mesh = trimesh.creation.icosphere(subdivisions=2, radius=1.0)
+    fake_torch = types.SimpleNamespace(Generator=lambda: types.SimpleNamespace(manual_seed=lambda s: f"gen_{s}"))
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+
+    with (
+        patch.object(isolated_core.models, "acquire", return_value=lambda **kw: [sample_mesh]),
+        patch.object(isolated_core.models, "clear_cuda_cache"),
+    ):
+        res = isolated_core.image_to_3d.generate(
+            image_path=img_path,
+            steps=20,
+            remove_background=False,
+            project_colors=True,
+            export_formats=["glb"],
+        )
+
+    assert res["color_mode"] == "image_projection_preview"
+    gltf = pygltflib.GLTF2().load(res["glb_path"])
+    assert gltf.meshes[0].primitives[0].attributes.TEXCOORD_0 is not None
+    assert len(gltf.materials) == 1
+    assert gltf.materials[0].pbrMetallicRoughness.baseColorTexture is not None
 
 
 def test_geometry_repair_uv_and_decimation(isolated_core, tmp_path: Path):
