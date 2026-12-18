@@ -371,9 +371,17 @@
       <section class="panel" id="sec-library">
         <div class="card">
           <div class="panel-head">
-            <h2>Model Library &amp; Traceable Metadata</h2>
             <div class="row-actions">
-              <input id="libSearch" placeholder="Search assets..." style="width:220px;" />
+              <h2>Model Library</h2>
+              <span class="status-pill" id="libCountPill">0 assets</span>
+            </div>
+            <div class="row-actions">
+              <select id="libFilter" style="width:170px;" aria-label="Filter by source">
+                <option value="">All Types</option>
+                <option value="image_to_3d">Image-to-3D</option>
+                <option value="text_to_3d_procedural_fallback">Procedural Fallback</option>
+              </select>
+              <input id="libSearch" placeholder="Search assets..." style="width:210px;" />
               <button class="btn-secondary" id="btnLibRefresh">Search</button>
             </div>
           </div>

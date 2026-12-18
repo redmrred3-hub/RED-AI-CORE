@@ -166,27 +166,80 @@ async function refreshHealth() {
 
 async function refreshLibrary() {
   const q = document.getElementById("libSearch").value || "";
-  const data = await api(`/api/library?q=${encodeURIComponent(q)}`);
+  const srcFilterEl = document.getElementById("libFilter");
+  const srcType = srcFilterEl ? srcFilterEl.value : "";
+  const params = new URLSearchParams();
+  if (q) params.set("q", q);
+  if (srcType) params.set("source_type", srcType);
+  const data = await api(`/api/library?${params.toString()}`);
+
+  const countEl = document.getElementById("libCountPill");
+  if (countEl) countEl.textContent = `${data.assets.length} asset${data.assets.length === 1 ? "" : "s"}`;
+
   const grid = document.getElementById("libraryGrid");
   if (!data.assets.length) {
-    grid.innerHTML = `<p class="muted">No generated assets in library yet.</p>`;
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;min-height:180px;"><div class="empty-title">No matching assets</div><div class="empty-sub">Generate a 3D model or clear the search filter.</div></div>`;
     return;
   }
-  grid.innerHTML = data.assets.map((a) => `
-    <div class="lib-card">
-      <strong>${escapeHtml(a.name)}</strong>
-      <span class="muted">${escapeHtml(a.source_type)}</span>
-      <span class="muted">${escapeHtml(a.prompt || "")}</span>
-      <div class="row-actions" style="margin-top:4px;">
-        <button class="btn-outline" data-preview-path="${escapeHtml(a.mesh_path)}" style="padding:5px 10px;font-size:0.74rem;">Preview</button>
-        <a class="btn-secondary" href="/api/files/download?path=${encodeURIComponent(a.mesh_path)}" target="_blank" style="padding:5px 10px;font-size:0.74rem;">Download</a>
+
+  grid.innerHTML = data.assets.map((a) => {
+    const meta = a.metadata || {};
+    const geo = meta.geometry || {};
+    const faces = geo.faces !== undefined ? `${geo.faces} faces` : "-";
+    const kb = meta.size_bytes ? `${(meta.size_bytes / 1024).toFixed(1)} KB` : "-";
+    const dt = String(a.created_at || "").slice(0, 16).replace("T", " ");
+    const tag = a.source_type === "image_to_3d" ? "Image-to-3D" : "3D Maker";
+    const thumbHtml = a.preview_path
+      ? `<img src="/api/files/download?path=${encodeURIComponent(a.preview_path)}" alt="${escapeHtml(a.name)}" />`
+      : `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2.5L20.5 7.4V16.6L12 21.5L3.5 16.6V7.4L12 2.5Z"/><path d="M12 21.5V12M12 12L20.5 7.4M12 12L3.5 7.4"/></svg>`;
+
+    return `
+      <div class="lib-card">
+        <div style="display:flex;flex-direction:column;gap:7px;">
+          <div class="lib-thumb-wrap">${thumbHtml}</div>
+          <div class="lib-head">
+            <div class="lib-title" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</div>
+            <span class="lib-badge">${escapeHtml(tag)}</span>
+          </div>
+          <div class="lib-prompt">${escapeHtml(a.prompt || "Generated 3D Asset")}</div>
+          <div class="lib-meta">${escapeHtml(faces)} • ${escapeHtml(kb)} • ${escapeHtml(dt)}</div>
+        </div>
+        <div class="lib-actions">
+          <div class="row-actions" style="gap:5px;">
+            <button type="button" class="btn-outline" data-preview-path="${escapeHtml(a.mesh_path)}" style="padding:5px 9px;font-size:0.73rem;">Preview</button>
+            <a class="btn-secondary" href="/api/files/download?path=${encodeURIComponent(a.mesh_path)}" target="_blank" style="padding:5px 9px;font-size:0.73rem;">GLB</a>
+          </div>
+          <button type="button" class="btn-danger-sm" data-delete-id="${escapeHtml(a.asset_id)}" data-asset-name="${escapeHtml(a.name)}">Delete</button>
+        </div>
       </div>
-    </div>
-  `).join("");
+    `;
+  }).join("");
+
   grid.querySelectorAll("[data-preview-path]").forEach((btn) => {
     btn.addEventListener("click", () => {
       setActiveMesh(btn.getAttribute("data-preview-path"));
       switchSection("dashboard");
+    });
+  });
+
+  grid.querySelectorAll("[data-delete-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!btn.classList.contains("confirming")) {
+        btn.classList.add("confirming");
+        btn.textContent = "Confirm?";
+        setTimeout(() => {
+          if (btn.isConnected) {
+            btn.classList.remove("confirming");
+            btn.textContent = "Delete";
+          }
+        }, 3000);
+        return;
+      }
+      const assetId = btn.getAttribute("data-delete-id");
+      const assetName = btn.getAttribute("data-asset-name");
+      await api(`/api/library/${encodeURIComponent(assetId)}`, { method: "DELETE" });
+      showAlert(`Deleted ${assetName} from library.`);
+      await refreshLibrary();
     });
   });
 }
@@ -467,6 +520,10 @@ window.addEventListener("DOMContentLoaded", () => {
     refreshHealth();
   };
   document.getElementById("btnLibRefresh").onclick = refreshLibrary;
+  const libSearch = document.getElementById("libSearch");
+  if (libSearch) libSearch.addEventListener("keydown", (e) => { if (e.key === "Enter") refreshLibrary(); });
+  const libFilter = document.getElementById("libFilter");
+  if (libFilter) libFilter.addEventListener("change", refreshLibrary);
   document.getElementById("btnLogsRefresh").onclick = refreshPresetsAndLogs;
   document.getElementById("btnReloadSettings").onclick = refreshPresetsAndLogs;
 

@@ -93,14 +93,20 @@ def test_fastapi_studio_endpoints(isolated_core):
     assert ue.status_code == 200
     assert ue.json()["asset_name"] == "SM_OakTable"
 
-    # Library listing & secure download
+    # Library listing, delete & secure download
     lib = client.get("/api/library")
     assert lib.status_code == 200
     assert len(lib.json()["assets"]) >= 1
+    first_id = lib.json()["assets"][0]["asset_id"]
 
     dl = client.get("/api/files/download", params={"path": glb_path})
     assert dl.status_code == 200
     assert len(dl.content) > 100
+
+    # Delete asset from library
+    del_res = client.delete(f"/api/library/{first_id}")
+    assert del_res.status_code == 200
+    assert del_res.json()["deleted"] == first_id
 
     # Path traversal blocked on download
     bad_dl = client.get("/api/files/download", params={"path": "C:/Windows/System32/drivers/etc/hosts"})

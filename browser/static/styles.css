@@ -746,20 +746,121 @@ input[type="file"]:hover { border-color: var(--text-sub); }
   white-space: pre-wrap;
 }
 
-.stats-grid, .library-grid {
+.stats-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 10px;
 }
 
+.library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
 .stat-tile, .lib-card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 11px;
+  border-radius: 10px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 8px;
+}
+
+.lib-card {
+  justify-content: space-between;
+  transition: border-color 0.15s ease;
+}
+
+.lib-card:hover {
+  border-color: var(--border-strong);
+}
+
+.lib-thumb-wrap {
+  width: 100%;
+  height: 120px;
+  border-radius: 7px;
+  background: var(--well);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+.lib-thumb-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lib-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.lib-title {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-badge {
+  font-size: 0.67rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--text-sub);
+  white-space: nowrap;
+}
+
+.lib-prompt {
+  font-size: 0.76rem;
+  color: var(--text-sub);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 2.1em;
+}
+
+.lib-meta {
+  font-size: 0.71rem;
+  color: var(--muted);
+}
+
+.lib-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.btn-danger-sm {
+  background: transparent;
+  color: #fca5a5;
+  border: 1px solid rgba(217, 38, 56, 0.35);
+  border-radius: 6px;
+  padding: 5px 9px;
+  font-size: 0.73rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-danger-sm:hover, .btn-danger-sm.confirming {
+  background: var(--red);
+  color: #ffffff;
+  border-color: var(--red);
 }
 
 .attach-thumb {
