@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RED AI CORE — 3D Creation & Blender Automation Studio</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="hud-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-orb"></div>
+        <div>
+          <div class="brand-title">RED AI</div>
+          <div class="brand-sub">CORE STUDIO v1.0</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="navList">
+        <button class="nav-btn active" data-section="dashboard"><span>01</span> Dashboard</button>
+        <button class="nav-btn" data-section="text3d"><span>02</span> Text-to-3D</button>
+        <button class="nav-btn" data-section="image3d"><span>03</span> Image-to-3D</button>
+        <button class="nav-btn" data-section="preview"><span>04</span> 3D Preview</button>
+        <button class="nav-btn" data-section="materials"><span>05</span> Materials</button>
+        <button class="nav-btn" data-section="library"><span>06</span> Model Library</button>
+        <button class="nav-btn" data-section="blender"><span>07</span> Blender Control</button>
+        <button class="nav-btn" data-section="settings"><span>08</span> Settings</button>
+        <button class="nav-btn" data-section="gpu"><span>09</span> GPU Monitor</button>
+        <button class="nav-btn" data-section="logs"><span>10</span> Logs</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="pill" id="envBadge">ENV: detecting...</div>
+        <div class="pill pill-blue" id="blenderBadge">BLENDER 5.1: checking...</div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div class="topbar-status">
+          <div class="metric-chip">
+            <span class="label">GPU</span>
+            <span class="val" id="topGpu">--</span>
+          </div>
+          <div class="metric-chip">
+            <span class="label">VRAM</span>
+            <span class="val" id="topVram">--</span>
+          </div>
+          <div class="metric-chip">
+            <span class="label">RAM</span>
+            <span class="val" id="topRam">--</span>
+          </div>
+          <div class="metric-chip">
+            <span class="label">ACTIVE MESH</span>
+            <span class="val" id="topMesh">None</span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn-outline" id="btnRefreshHealth">Sync Diagnostics</button>
+          <button class="btn-neon-red" id="btnCreateBackup">Backup Session</button>
+        </div>
+      </header>
+
+      <div id="alertBanner" class="alert-banner hidden"></div>
+
+      <!-- 1. DASHBOARD -->
+      <section class="panel active" id="sec-dashboard">
+        <div class="hero-grid">
+          <div class="card glow-red">
+            <h2>RED AI Command Center</h2>
+            <p class="muted">Describe a 3D asset, optimization, material pass, Blender 5.1 command, or Unreal Engine 5.8 export.</p>
+            <textarea id="cmdInput" rows="3" placeholder="e.g. Create a futuristic military vehicle / Make this object more detailed / Open Blender and create a wooden table"></textarea>
+            <div class="row-actions">
+              <button class="btn-neon-blue" id="btnAnalyzeCmd">Analyze Intent</button>
+              <button class="btn-neon-red" id="btnQuickText3D">Generate 3D</button>
+            </div>
+            <pre class="code-box" id="cmdPlanBox">Awaiting instruction...</pre>
+          </div>
+
+          <div class="card glow-blue">
+            <h2>Large 3D Viewport</h2>
+            <canvas id="dashCanvas" class="viewport-canvas"></canvas>
+            <div class="viewport-bar">
+              <span id="dashMeshStats">No active mesh loaded</span>
+              <div class="row-actions">
+                <button class="btn-outline" id="btnDashWire">Wireframe</button>
+                <a class="btn-neon-blue hidden" id="btnDashDownload" target="_blank">Download GLB</a>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="stats-grid" id="dashCards"></div>
+      </section>
+
+      <!-- 2. TEXT-TO-3D -->
+      <section class="panel" id="sec-text3d">
+        <div class="split-grid">
+          <div class="card">
+            <h2>Text-to-3D Generation</h2>
+            <p class="muted">Uses staged Text-to-Image -> Hunyuan3D-2.1 on CUDA GPU, or explicit parametric fallback on CPU.</p>
+            <label>Object Prompt</label>
+            <textarea id="t23dPrompt" rows="3" placeholder="Create a futuristic military vehicle"></textarea>
+            <div class="form-row">
+              <div><label>Style</label><input id="t23dStyle" value="realistic" /></div>
+              <div><label>Steps</label><input id="t23dSteps" type="number" value="30" min="10" max="60" /></div>
+            </div>
+            <div class="form-row">
+              <div><label>Octree Resolution</label><input id="t23dOctree" type="number" value="256" step="64" min="128" max="384" /></div>
+              <div><label>Seed</label><input id="t23dSeed" type="number" value="1234" /></div>
+            </div>
+            <label class="checkbox-row"><input type="checkbox" id="t23dFallback" checked /> Allow CPU parametric fallback when GPU/T2I weights unavailable</label>
+            <button class="btn-neon-red" id="btnRunText3D">Start Text-to-3D</button>
+            <pre class="code-box" id="t23dResult"></pre>
+          </div>
+          <div class="card glow-blue">
+            <h2>Generated 3D Preview</h2>
+            <canvas id="t23dCanvas" class="viewport-canvas"></canvas>
+            <div class="viewport-bar">
+              <span id="t23dStats">Ready</span>
+              <a class="btn-neon-blue hidden" id="t23dDownload" target="_blank">Download GLB</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. IMAGE-TO-3D -->
+      <section class="panel" id="sec-image3d">
+        <div class="split-grid">
+          <div class="card">
+            <h2>Image-to-3D (Tencent Hunyuan3D-2.1)</h2>
+            <p class="muted">Reuses existing Kaggle dataset weights (`/kaggle/input/.../hunyuan3d-dit-v2-1`). Lazy-loaded only on generation.</p>
+            <label>Upload Reference Image (PNG / JPG / WEBP)</label>
+            <input type="file" id="i23dFile" accept=".png,.jpg,.jpeg,.webp" />
+            <div class="form-row">
+              <div><label>Steps</label><input id="i23dSteps" type="number" value="30" min="10" max="60" /></div>
+              <div><label>Guidance</label><input id="i23dGuidance" type="number" value="5.0" step="0.5" /></div>
+            </div>
+            <div class="form-row">
+              <div><label>Octree Resolution</label><input id="i23dOctree" type="number" value="256" step="64" /></div>
+              <div><label>Seed</label><input id="i23dSeed" type="number" value="1234" /></div>
+            </div>
+            <label class="checkbox-row"><input type="checkbox" id="i23dRembg" checked /> Remove background if RGB</label>
+            <button class="btn-neon-red" id="btnRunImage3D">Generate from Image</button>
+            <pre class="code-box" id="i23dResult"></pre>
+          </div>
+          <div class="card glow-blue">
+            <h2>Hunyuan3D Shape Preview</h2>
+            <canvas id="i23dCanvas" class="viewport-canvas"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. 3D PREVIEW & GEOMETRY -->
+      <section class="panel" id="sec-preview">
+        <div class="card glow-blue">
+          <div class="panel-head">
+            <h2>Full 3D Inspection & Geometry Processing</h2>
+            <div class="row-actions">
+              <button class="btn-outline" id="btnGeoRepair">Repair, Clean & Unwrap UVs</button>
+              <button class="btn-outline" id="btnGeoOptimize">Optimize / Decimate</button>
+              <button class="btn-neon-red" id="btnUnrealExport">Prepare Unreal Engine 5.8 Export</button>
+            </div>
+          </div>
+          <canvas id="mainPreviewCanvas" class="viewport-canvas viewport-lg"></canvas>
+          <div class="viewport-bar">
+            <span id="mainPreviewInfo">Orbit: Left Drag | Zoom: Wheel</span>
+            <a class="btn-neon-blue hidden" id="mainPreviewDownload" target="_blank">Download Active Asset</a>
+          </div>
+          <pre class="code-box" id="geoOutputBox">Run geometry inspection or Unreal 5.8 validation to view mesh report.</pre>
+        </div>
+      </section>
+
+      <!-- 5. MATERIALS -->
+      <section class="panel" id="sec-materials">
+        <div class="split-grid">
+          <div class="card">
+            <h2>PBR Material & Texture Engine</h2>
+            <p class="muted">Supports Hunyuan3D-Paint (when VRAM/extensions ready) and UV-aware procedural PBR map packing (Albedo, Roughness, Metallic, Normal, AO).</p>
+            <label>Target Mesh Path</label>
+            <input id="matMeshPath" placeholder="Uses active mesh automatically if populated" />
+            <label>Material Preset</label>
+            <select id="matPreset"></select>
+            <label>Material Prompt</label>
+            <input id="matPrompt" placeholder="e.g. weathered military armor with scratches" />
+            <label>Texture Resolution</label>
+            <select id="matResolution">
+              <option value="512">512 x 512 (Fast)</option>
+              <option value="1024">1024 x 1024 (Standard)</option>
+            </select>
+            <button class="btn-neon-red" id="btnApplyMaterial">Generate & Pack PBR GLB</button>
+            <pre class="code-box" id="matResultBox"></pre>
+          </div>
+          <div class="card glow-blue">
+            <h2>Hunyuan3D-Paint Status & Presets</h2>
+            <pre class="code-box" id="paintStatusBox"></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. MODEL LIBRARY -->
+      <section class="panel" id="sec-library">
+        <div class="card">
+          <div class="panel-head">
+            <h2>Model Library & Traceable Metadata</h2>
+            <div class="row-actions">
+              <input id="libSearch" placeholder="Search assets..." />
+              <button class="btn-neon-blue" id="btnLibRefresh">Search</button>
+            </div>
+          </div>
+          <div id="libraryGrid" class="library-grid"></div>
+        </div>
+      </section>
+
+      <!-- 7. BLENDER CONTROL -->
+      <section class="panel" id="sec-blender">
+        <div class="split-grid">
+          <div class="card">
+            <h2>Blender 5.1 Intelligence & Controller</h2>
+            <p class="muted">Translates instructions into allowlisted Blender 5.1 operations. No arbitrary shell/OS execution allowed.</p>
+            <label>Blender Instruction</label>
+            <textarea id="blenderPrompt" rows="3" placeholder="Make a realistic wooden table / Add a camera / Create lighting / Unwrap the UVs / Prepare this asset for Unreal Engine"></textarea>
+            <div class="row-actions">
+              <button class="btn-neon-blue" id="btnBlenderPlan">Translate Plan</button>
+              <button class="btn-neon-red" id="btnBlenderExec">Execute / Export Bundle</button>
+            </div>
+            <label class="checkbox-row"><input type="checkbox" id="blenderLiveExec" /> Execute on live Blender 5.1 bridge (uncheck to export instruction bundle)</label>
+            <label class="checkbox-row"><input type="checkbox" id="blenderConfirmDestructive" /> Confirm destructive scene actions (delete/clear)</label>
+            <pre class="code-box" id="blenderOutput"></pre>
+          </div>
+          <div class="card glow-blue">
+            <h2>Blender 5.1 Bridge Diagnostics</h2>
+            <pre class="code-box" id="blenderStatusBox"></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8. SETTINGS -->
+      <section class="panel" id="sec-settings">
+        <div class="card">
+          <div class="panel-head">
+            <h2>Configuration & Kaggle Recovery</h2>
+            <button class="btn-neon-blue" id="btnReloadSettings">Reload Config</button>
+          </div>
+          <pre class="code-box" id="settingsBox"></pre>
+        </div>
+      </section>
+
+      <!-- 9. GPU MONITOR -->
+      <section class="panel" id="sec-gpu">
+        <div class="card">
+          <div class="panel-head">
+            <h2>GPU, Memory, Storage & Loaded Models</h2>
+            <button class="btn-neon-blue" id="btnGpuRefresh">Refresh Telemetry</button>
+          </div>
+          <pre class="code-box" id="gpuMonitorBox"></pre>
+        </div>
+      </section>
+
+      <!-- 10. LOGS -->
+      <section class="panel" id="sec-logs">
+        <div class="card">
+          <div class="panel-head">
+            <h2>RED AI System Logs & Events</h2>
+            <button class="btn-neon-blue" id="btnLogsRefresh">Refresh Logs</button>
+          </div>
+          <pre class="code-box" id="logsBox"></pre>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/viewer3d.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
