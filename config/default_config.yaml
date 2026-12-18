@@ -47,7 +47,7 @@ generation:
   text_to_image:
     enabled: true
     model_id: "stabilityai/sdxl-turbo"
-    fallback_model_id: "runwayml/stable-diffusion-v1-5"
+    fallback_model_id: "stable-diffusion-v1-5/stable-diffusion-v1-5"
     steps: 4
     guidance_scale: 0.0
     width: 512

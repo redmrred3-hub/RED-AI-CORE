@@ -475,18 +475,19 @@ def start_bridge_server(host: str = "127.0.0.1", port: int = 9876, token: Option
             threading.Thread(target=_handle_client, args=(conn,), daemon=True).start()
 
     threading.Thread(target=_serve, daemon=True).start()
+    return _process_main_thread_queue
 
 
 if __name__ == "__main__":
     h = os.environ.get("RED_AI_BLENDER_HOST", "127.0.0.1")
     p = int(os.environ.get("RED_AI_BLENDER_PORT", "9876"))
-    start_bridge_server(host=h, port=p)
-    # If launched in --background mode, keep process alive to serve TCP commands
+    pump_queue = start_bridge_server(host=h, port=p)
+    # If launched in --background mode, actively pump main-thread queue because GUI timers do not run
     import bpy
 
     if bpy.app.background:
         import time
 
         while True:
-            # Manually pump timer queue in background loop since background mode does not run GUI event loop timers
-            time.sleep(0.1)
+            pump_queue()
+            time.sleep(0.05)

@@ -61,6 +61,15 @@ async function refreshHealth() {
   ).join("");
 }
 
+function escapeHtml(text) {
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 async function refreshLibrary() {
   const q = document.getElementById("libSearch").value || "";
   const data = await api(`/api/library?q=${encodeURIComponent(q)}`);
@@ -71,15 +80,18 @@ async function refreshLibrary() {
   }
   grid.innerHTML = data.assets.map((a) => `
     <div class="lib-card">
-      <strong>${a.name}</strong>
-      <span class="muted">${a.source_type}</span>
-      <span class="muted">${a.prompt || ""}</span>
+      <strong>${escapeHtml(a.name)}</strong>
+      <span class="muted">${escapeHtml(a.source_type)}</span>
+      <span class="muted">${escapeHtml(a.prompt || "")}</span>
       <div class="row-actions">
-        <button class="btn-outline" onclick="setActiveMesh('${a.mesh_path.replace(/\\/g, "\\\\")}')">Preview</button>
+        <button class="btn-outline" data-preview-path="${escapeHtml(a.mesh_path)}">Preview</button>
         <a class="btn-neon-blue" href="/api/files/download?path=${encodeURIComponent(a.mesh_path)}" target="_blank">Download</a>
       </div>
     </div>
   `).join("");
+  grid.querySelectorAll("[data-preview-path]").forEach((btn) => {
+    btn.addEventListener("click", () => setActiveMesh(btn.getAttribute("data-preview-path")));
+  });
 }
 
 async function refreshPresetsAndLogs() {

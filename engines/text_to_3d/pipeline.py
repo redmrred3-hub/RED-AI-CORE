@@ -92,6 +92,7 @@ class TextTo3DEngine:
 
     def __init__(self, core: Any):
         self.core = core
+        self._t2i_is_turbo = True
         self._register_t2i()
 
     def _register_t2i(self) -> None:
@@ -110,13 +111,17 @@ class TextTo3DEngine:
         from diffusers import AutoPipelineForText2Image
 
         model_id = str(self.core.config.get("generation.text_to_image.model_id", "stabilityai/sdxl-turbo"))
-        fallback_id = str(self.core.config.get("generation.text_to_image.fallback_model_id", "runwayml/stable-diffusion-v1-5"))
+        fallback_id = str(
+            self.core.config.get("generation.text_to_image.fallback_model_id", "stable-diffusion-v1-5/stable-diffusion-v1-5")
+        )
 
         try:
             pipe = AutoPipelineForText2Image.from_pretrained(model_id, torch_dtype=torch.float16, variant="fp16")
+            self._t2i_is_turbo = "turbo" in model_id.lower()
         except Exception as exc:
             log.warning("Primary T2I '%s' unavailable (%s); trying fallback '%s'", model_id, exc, fallback_id)
             pipe = AutoPipelineForText2Image.from_pretrained(fallback_id, torch_dtype=torch.float16)
+            self._t2i_is_turbo = "turbo" in fallback_id.lower()
 
         if hasattr(pipe, "enable_attention_slicing"):
             pipe.enable_attention_slicing()
@@ -142,8 +147,12 @@ class TextTo3DEngine:
             f"{prompt}, {style or 'realistic'}, single centered 3d asset, studio product lighting, "
             "isolated on plain solid white background, sharp silhouette, full object in frame"
         )
-        steps = int(self.core.config.get("generation.text_to_image.steps", 4))
-        guidance = float(self.core.config.get("generation.text_to_image.guidance_scale", 0.0))
+        if self._t2i_is_turbo:
+            steps = int(self.core.config.get("generation.text_to_image.steps", 4))
+            guidance = float(self.core.config.get("generation.text_to_image.guidance_scale", 0.0))
+        else:
+            steps = 20
+            guidance = 7.0
         width = int(self.core.config.get("generation.text_to_image.width", 512))
         height = int(self.core.config.get("generation.text_to_image.height", 512))
         gen = torch.Generator(device="cpu").manual_seed(seed)

@@ -294,15 +294,29 @@ def create_app(core_instance=None) -> FastAPI:
 
     @app.get("/api/files/download")
     def api_file_download(path: str):
-        try:
-            safe = core.files.ensure_safe_path(path)
-        except RedAIError as exc:
-            raise HTTPException(status_code=403, detail=str(exc))
-        if not safe.is_file():
+        download_roots = [
+            core.config.path("output_dir"),
+            core.config.path("exports_dir"),
+            core.config.path("model_library_dir"),
+            core.config.path("backups_dir"),
+            core.config.path("assets_dir"),
+        ]
+        candidate = Path(path).resolve()
+        if not any(_is_subpath(candidate, r) for r in download_roots):
+            raise HTTPException(status_code=403, detail="Access outside downloadable artifact directories blocked.")
+        if not candidate.is_file():
             raise HTTPException(status_code=404, detail="File not found")
-        return FileResponse(path=str(safe), filename=safe.name)
+        return FileResponse(path=str(candidate), filename=candidate.name)
 
     return app
+
+
+def _is_subpath(candidate: Path, root: Path) -> bool:
+    try:
+        candidate.relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
 
 
 app = create_app()

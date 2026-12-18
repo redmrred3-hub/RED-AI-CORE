@@ -220,18 +220,34 @@ class MeshProcessingEngine:
     def optimize(self, mesh: trimesh.Trimesh, target_faces: int) -> trimesh.Trimesh:
         if len(mesh.faces) <= target_faces:
             return mesh
-        # Try native trimesh / open3d / fast_simplification if installed
-        for method in ("quadric", "cluster"):
-            if method == "quadric" and hasattr(mesh, "simplify_quadric_decimation"):
-                try:
-                    simplified = mesh.simplify_quadric_decimation(face_count=int(target_faces))
-                    if isinstance(simplified, trimesh.Trimesh) and len(simplified.faces) >= 4:
-                        return simplified
-                except Exception:
-                    pass
-            elif method == "cluster":
-                return self._vertex_cluster_decimate(mesh, target_faces)
-        return mesh
+        # Try pymeshlab quadric edge collapse (available on Kaggle), fast_simplification, then pure-NumPy clustering
+        try:
+            import pymeshlab
+
+            ms = pymeshlab.MeshSet()
+            ms.add_mesh(pymeshlab.Mesh(vertex_matrix=np.asarray(mesh.vertices), face_matrix=np.asarray(mesh.faces)))
+            ms.apply_filter(
+                "meshing_decimation_quadric_edge_collapse",
+                targetfacenum=int(target_faces),
+                preserveboundary=True,
+                preservenormal=True,
+                preservetopology=True,
+                autoclean=True,
+            )
+            cm = ms.current_mesh()
+            if cm.face_number() >= 4:
+                return trimesh.Trimesh(vertices=cm.vertex_matrix(), faces=cm.face_matrix(), process=False)
+        except Exception:
+            pass
+
+        if hasattr(mesh, "simplify_quadric_decimation"):
+            try:
+                simplified = mesh.simplify_quadric_decimation(face_count=int(target_faces))
+                if isinstance(simplified, trimesh.Trimesh) and len(simplified.faces) >= 4:
+                    return simplified
+            except Exception:
+                pass
+        return self._vertex_cluster_decimate(mesh, target_faces)
 
     def repair_and_clean(
         self,

@@ -93,19 +93,32 @@ def build_gradio_interface():
         except RedAIError as exc:
             raise gr.Error(str(exc))
 
+    def _resolve_file(file_obj):
+        if isinstance(file_obj, (list, tuple)):
+            file_obj = file_obj[0] if file_obj else None
+        if file_obj is None:
+            return None
+        return getattr(file_obj, "name", file_obj)
+
     def _process_mesh(mesh_file, optimize: bool, target_faces: int):
-        target = mesh_file or core.understanding.context.active_mesh_path
+        target = _resolve_file(mesh_file) or core.understanding.context.active_mesh_path
         if not target:
             raise gr.Error("Generate or select a 3D model first.")
-        res = core.geometry.process(mesh_path=target, optimize=bool(optimize), target_faces=int(target_faces), generate_uvs=True)
-        return res["mesh_path"], json.dumps(res, indent=2)
+        try:
+            res = core.geometry.process(mesh_path=target, optimize=bool(optimize), target_faces=int(target_faces), generate_uvs=True)
+            return res["mesh_path"], json.dumps(res, indent=2)
+        except Exception as exc:
+            raise gr.Error(f"{type(exc).__name__}: {exc}")
 
     def _apply_material(mesh_file, preset: str, prompt: str, res_px: int):
-        target = mesh_file or core.understanding.context.active_mesh_path
+        target = _resolve_file(mesh_file) or core.understanding.context.active_mesh_path
         if not target:
             raise gr.Error("Generate or select a 3D model first.")
-        res = core.texture.apply_material(mesh_path=target, preset=preset, prompt=prompt, resolution=int(res_px))
-        return res["glb_path"], json.dumps(res, indent=2)
+        try:
+            res = core.texture.apply_material(mesh_path=target, preset=preset, prompt=prompt, resolution=int(res_px))
+            return res["glb_path"], json.dumps(res, indent=2)
+        except Exception as exc:
+            raise gr.Error(f"{type(exc).__name__}: {exc}")
 
     def _blender_run(prompt: str, live_exec: bool, confirm_dest: bool):
         try:
@@ -119,11 +132,14 @@ def build_gradio_interface():
             raise gr.Error(str(exc))
 
     def _unreal_prep(mesh_file, name: str, cm_scale: bool):
-        target = mesh_file or core.understanding.context.active_mesh_path
+        target = _resolve_file(mesh_file) or core.understanding.context.active_mesh_path
         if not target:
             raise gr.Error("Generate or select a 3D model first.")
-        res = core.unreal_exporter.prepare_asset(mesh_path=target, asset_name=name or None, scale_to_centimeters=bool(cm_scale))
-        return json.dumps(res, indent=2)
+        try:
+            res = core.unreal_exporter.prepare_asset(mesh_path=target, asset_name=name or None, scale_to_centimeters=bool(cm_scale))
+            return json.dumps(res, indent=2)
+        except Exception as exc:
+            raise gr.Error(f"{type(exc).__name__}: {exc}")
 
     def _create_backup():
         return json.dumps(core.storage.create_backup_archive(include_outputs=True), indent=2)

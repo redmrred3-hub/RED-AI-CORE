@@ -103,6 +103,14 @@ class ConfigManager:
         ds_env = os.environ.get("RED_AI_HUNYUAN_DATASET", "").strip()
         if ds_env:
             datasets["hunyuan3d_2_1_root"] = str(Path(ds_env).resolve())
+        elif self.environment == "kaggle":
+            default_ds = Path(str(datasets.get("hunyuan3d_2_1_root", "")))
+            if not (default_ds / str(datasets.get("shape_subfolder", "hunyuan3d-dit-v2-1")) / "model.fp16.ckpt").is_file():
+                kaggle_input = Path("/kaggle/input")
+                if kaggle_input.is_dir():
+                    found = next(kaggle_input.rglob("hunyuan3d-dit-v2-1/model.fp16.ckpt"), None)
+                    if found is not None:
+                        datasets["hunyuan3d_2_1_root"] = str(found.parent.parent)
 
         repo_env = os.environ.get("RED_AI_HUNYUAN_REPO", "").strip()
         if repo_env:

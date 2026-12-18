@@ -22,6 +22,7 @@ class HunyuanImageTo3DEngine:
 
     def __init__(self, core: Any):
         self.core = core
+        self._rembg_worker = None
         self._register_model()
 
     def _register_model(self) -> None:
@@ -150,15 +151,20 @@ class HunyuanImageTo3DEngine:
         except Exception:
             pass
 
-    @staticmethod
-    def _prepare_image(image_path: Path, remove_background: bool) -> Image.Image:
+    def _prepare_image(self, image_path: Path, remove_background: bool) -> Image.Image:
         img = Image.open(image_path)
-        if remove_background and img.mode != "RGBA":
-            try:
-                from hy3dshape.rembg import BackgroundRemover
+        has_transparency = False
+        if img.mode == "RGBA":
+            alpha_min, _ = img.getextrema()[3]
+            has_transparency = alpha_min < 250
 
-                rembg_worker = BackgroundRemover()
-                img = rembg_worker(img.convert("RGB"))
+        if remove_background and not has_transparency:
+            try:
+                if self._rembg_worker is None:
+                    from hy3dshape.rembg import BackgroundRemover
+
+                    self._rembg_worker = BackgroundRemover()
+                img = self._rembg_worker(img.convert("RGB"))
             except Exception as exc:
                 log.info("BackgroundRemover unavailable or skipped (%s); using direct RGBA conversion.", exc)
                 img = img.convert("RGBA")
