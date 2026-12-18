@@ -241,10 +241,25 @@
       <section class="panel" id="sec-settings">
         <div class="card">
           <div class="panel-head">
-            <h2>Configuration & Kaggle Recovery</h2>
-            <button class="btn-neon-blue" id="btnReloadSettings">Reload Config</button>
+            <h2>Settings & Session Backup</h2>
+            <div class="row-actions">
+              <button class="btn-outline" id="btnReloadSettings">Reload</button>
+              <button class="btn-neon-red" id="btnSaveSettings">Save Settings</button>
+            </div>
           </div>
-          <pre class="code-box" id="settingsBox"></pre>
+          <div class="form-row">
+            <div><label>Default Steps</label><input id="setSteps" type="number" value="25" min="10" max="60" /></div>
+            <div><label>Default Guidance</label><input id="setGuidance" type="number" value="5.0" step="0.5" /></div>
+          </div>
+          <div class="form-row">
+            <div><label>Default Octree Resolution</label><select id="setOctree"><option value="192">192</option><option value="256" selected>256</option><option value="320">320</option><option value="384">384</option></select></div>
+            <div><label>Target Max Faces</label><input id="setFaces" type="number" value="100000" /></div>
+          </div>
+          <div class="form-row">
+            <div><label>Unreal Unit Scale (cm)</label><input id="setUeScale" type="number" value="100" /></div>
+            <div><label>Blender 5.1 Executable Path</label><input id="setBlenderExe" placeholder="Auto-detect or enter path to blender.exe" /></div>
+          </div>
+          <div id="settingsStatusCard" class="stat-tile hidden"></div>
         </div>
       </section>
 
@@ -255,7 +270,7 @@
             <h2>GPU, Memory, Storage & Loaded Models</h2>
             <button class="btn-neon-blue" id="btnGpuRefresh">Refresh Telemetry</button>
           </div>
-          <pre class="code-box" id="gpuMonitorBox"></pre>
+          <div id="gpuVisualGrid" class="stats-grid"></div>
         </div>
       </section>
 
@@ -266,7 +281,7 @@
             <h2>RED AI System Logs & Events</h2>
             <button class="btn-neon-blue" id="btnLogsRefresh">Refresh Logs</button>
           </div>
-          <pre class="code-box" id="logsBox"></pre>
+          <div id="logsVisualBox" class="code-box"></div>
         </div>
       </section>
     </main>

@@ -47,7 +47,18 @@ async function refreshHealth() {
   document.getElementById("topGpu").textContent = h.hardware.gpu.primary_gpu || "CPU Only";
   document.getElementById("topVram").textContent = `${h.hardware.gpu.free_vram_gb || 0} / ${h.hardware.gpu.total_vram_gb || 0} GB`;
   document.getElementById("topRam").textContent = `${h.hardware.memory.ram_available_gb} / ${h.hardware.memory.ram_total_gb} GB`;
-  document.getElementById("gpuMonitorBox").textContent = JSON.stringify(h, null, 2);
+  const gpuGrid = document.getElementById("gpuVisualGrid");
+  if (gpuGrid) {
+    const tiles = [
+      ["Primary GPU", h.hardware.gpu.primary_gpu || "CPU Only"],
+      ["CUDA Active", String(h.hardware.gpu.cuda_available)],
+      ["VRAM Free / Total", `${h.hardware.gpu.free_vram_gb || 0} / ${h.hardware.gpu.total_vram_gb || 0} GB`],
+      ["RAM Free / Total", `${h.hardware.memory.ram_available_gb} / ${h.hardware.memory.ram_total_gb} GB`],
+      ["Workspace Disk", `${h.hardware.disk.workspace_used_gb} GB`],
+      ["Blender 5.1", h.blender.bridge_connected ? "LIVE" : (h.blender.blender_detected ? "Detected" : "Offline")],
+    ];
+    gpuGrid.innerHTML = tiles.map(([k, v]) => `<div class="stat-tile"><span class="muted">${escapeHtml(k)}</span><strong>${escapeHtml(v)}</strong></div>`).join("");
+  }
   document.getElementById("blenderStatusBox").textContent = JSON.stringify(h.blender, null, 2);
 
   const cards = [
@@ -101,10 +112,22 @@ async function refreshPresetsAndLogs() {
   document.getElementById("paintStatusBox").textContent = JSON.stringify(mats, null, 2);
 
   const logs = await api("/api/logs?limit=120");
-  document.getElementById("logsBox").textContent = JSON.stringify(logs, null, 2);
+  const logsBox = document.getElementById("logsVisualBox");
+  if (logsBox) {
+    logsBox.innerHTML = (logs.logs || []).slice().reverse().map((l) =>
+      `<div>[${escapeHtml(String(l.timestamp || "").slice(0, 19))}] <strong>${escapeHtml(l.level)}</strong> ${escapeHtml(l.logger)}: ${escapeHtml(l.message)}</div>`
+    ).join("") || "No logs yet.";
+  }
 
   const cfg = await api("/api/settings");
-  document.getElementById("settingsBox").textContent = JSON.stringify(cfg, null, 2);
+  if (document.getElementById("setSteps")) {
+    document.getElementById("setSteps").value = cfg.generation?.default_steps ?? 25;
+    document.getElementById("setGuidance").value = cfg.generation?.default_guidance ?? 5.0;
+    document.getElementById("setOctree").value = String(cfg.generation?.default_octree_resolution ?? 256);
+    document.getElementById("setFaces").value = cfg.geometry?.target_max_faces ?? 100000;
+    document.getElementById("setUeScale").value = cfg.unreal?.unit_scale_cm ?? 100;
+    document.getElementById("setBlenderExe").value = cfg.blender?.executable_path ?? "";
+  }
 }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -128,6 +151,25 @@ window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btnLibRefresh").onclick = refreshLibrary;
   document.getElementById("btnLogsRefresh").onclick = refreshPresetsAndLogs;
   document.getElementById("btnReloadSettings").onclick = refreshPresetsAndLogs;
+  document.getElementById("btnSaveSettings").onclick = async () => {
+    const res = await api("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        updates: {
+          "generation.default_steps": Number(document.getElementById("setSteps").value),
+          "generation.default_guidance": Number(document.getElementById("setGuidance").value),
+          "generation.default_octree_resolution": Number(document.getElementById("setOctree").value),
+          "geometry.target_max_faces": Number(document.getElementById("setFaces").value),
+          "unreal.unit_scale_cm": Number(document.getElementById("setUeScale").value),
+          "blender.executable_path": document.getElementById("setBlenderExe").value.trim(),
+        },
+      }),
+    });
+    const st = document.getElementById("settingsStatusCard");
+    st.textContent = `Saved configuration to ${res.saved_to}`;
+    st.classList.remove("hidden");
+  };
 
   document.getElementById("btnDashWire").onclick = () => {
     state.viewports.dash.wireframe = !state.viewports.dash.wireframe;
