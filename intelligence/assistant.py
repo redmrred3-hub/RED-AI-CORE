@@ -88,13 +88,19 @@ class RedAIAssistant:
 
             bl_plan = result.get("blender_plan")
             if bl_plan:
-                actions = [op["action"] for op in bl_plan.get("operations", [])]
-                lines.append(f"**Blender 5.1 Plan:** {', '.join(actions) if actions else 'inspect_scene'}")
-                bl_exec = result.get("blender_execution")
-                if bl_exec:
-                    lines.append(f"- **Bridge Status:** live={bl_exec.get('executed_live')} ({bl_exec.get('reason', 'done')})")
-                elif bl_plan.get("requires_confirmation"):
-                    lines.append("- **Safety Gate:** Destructive action held pending explicit confirmation.")
+                if bl_plan.get("needs_clarification") and bl_plan.get("clarification_question"):
+                    lines.append(f"**Clarification Needed:** {bl_plan['clarification_question']}")
+                else:
+                    actions = [op["action"] for op in bl_plan.get("operations", [])]
+                    lines.append(f"**Blender 5.1 Plan:** {', '.join(actions) if actions else 'inspect_scene'}")
+                    bl_exec = result.get("blender_execution")
+                    if bl_exec:
+                        status_label = bl_exec.get("status") or bl_exec.get("reason") or "done"
+                        lines.append(f"- **Bridge Status:** live={bl_exec.get('executed_live')} ({status_label})")
+                        if bl_exec.get("recovery_events"):
+                            lines.append(f"- **Self-Correction Applied:** {len(bl_exec['recovery_events'])} recovery step(s)")
+                    elif bl_plan.get("requires_confirmation"):
+                        lines.append("- **Safety Gate:** Destructive action held pending explicit confirmation.")
 
             if result.get("note") and len(lines) <= 1:
                 lines.append(result["note"])
@@ -148,21 +154,21 @@ class RedAIAssistant:
                 f"- **Blender 5.1:** `{'Live Bridge Connected' if bl['bridge_connected'] else ('Detected on PC' if bl['blender_detected'] else 'Offline / Bundle Export Mode')}`"
             )
 
-        if any(k in lower for k in ("material", "texture", "pbr", "color")):
+        if any(k in lower for k in ("material", "texture", "pbr", "color", "bake", "ao", "curvature")):
             presets = ", ".join(sorted(MATERIAL_PRESETS.keys()))
             parts.append(
                 f"- **Available PBR Presets:** `{presets}`.\n"
-                "- **Tip:** You can specify colors & wear directly in your prompt (for example, `red painted military armor` or `dark aged oak wood`) and RED AI adapts base/accent PBR maps and packs Albedo + ORM + Normal into a GLB."
+                "- **Baking & Textures:** RED AI bakes geometric Ambient Occlusion + edge-curvature wear into Albedo/ORM/Normal GLB maps on CPU, or runs real Blender Cycles `AO`/`NORMAL`/`ROUGHNESS`/`COMBINED` baking when Blender 5.1 is connected."
             )
 
-        if any(k in lower for k in ("unreal", "ue5", "poly", "optimize", "topology", "lod", "fbx")):
+        if any(k in lower for k in ("unreal", "ue5", "poly", "optimize", "topology", "lod", "fbx", "rig", "anim", "turntable")):
             parts.append(
-                "- **Unreal Engine 5.8 Guidance:** Keep standard static meshes under `20k–45k` triangles (or higher if using Nanite), ensure clean non-overlapping UVs (`UVMap`), use `SM_` naming, and export at `100x` scale (1 Blender meter = 100 UE cm)."
+                "- **Animation & Unreal Engine 5.8 Guidance:** Keep standard meshes under `20k–45k` triangles (or use Nanite), ensure clean non-overlapping UVs (`UVMap`), use `SM_` / `SK_` prefixes, `100x` scale (1m = 100cm), and bake armature/turntable actions in Blender before FBX/GLB export."
             )
 
-        if any(k in lower for k in ("blender", "scene", "lighting", "camera")):
+        if any(k in lower for k in ("blender", "scene", "lighting", "camera", "hops", "hard ops", "boxcutter")):
             parts.append(
-                "- **Blender 5.1 Commands:** Tell me things like `Make a realistic wooden table`, `Add a camera and studio lighting`, `Bevel and shade smooth`, or `Prepare this asset for Unreal Engine`."
+                "- **Blender 5.1 Commands:** Tell me things like `Rig spine armature and animate turntable 120 frames`, `Bake AO and normal maps`, `Hard Ops bevel finish and BoxCutter vents`, or `Render preview PNG and export FBX for Unreal Engine`."
             )
 
         if active_mesh:

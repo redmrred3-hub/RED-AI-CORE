@@ -188,6 +188,77 @@ class MeshProcessingEngine:
         return out
 
     @staticmethod
+    def center_and_ground(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+        """Center mesh horizontally on X/Y origin and rest its bottom bounding box on Z=0."""
+        out = mesh.copy()
+        bounds = out.bounds
+        if bounds is None:
+            return out
+        cx = 0.5 * (bounds[0][0] + bounds[1][0])
+        cy = 0.5 * (bounds[0][1] + bounds[1][1])
+        cz = bounds[0][2]
+        out.apply_translation((-cx, -cy, -cz))
+        return out
+
+    @staticmethod
+    def bake_vertex_ao_and_curvature(mesh: trimesh.Trimesh) -> Dict[str, np.ndarray]:
+        """Compute fast geometric Ambient Occlusion [0.18..1.0] and signed Edge Curvature [-1..1] per vertex."""
+        verts = np.asarray(mesh.vertices, dtype=np.float64)
+        n_verts = len(verts)
+        if n_verts == 0:
+            return {"vertex_ao": np.zeros(0, dtype=np.float32), "vertex_curvature": np.zeros(0, dtype=np.float32)}
+
+        normals = np.asarray(mesh.vertex_normals, dtype=np.float64)
+        if len(normals) != n_verts:
+            normals = np.zeros_like(verts)
+            normals[:, 2] = 1.0
+        norms = normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-8)
+
+        ao = np.ones(n_verts, dtype=np.float64)
+        curvature = np.zeros(n_verts, dtype=np.float64)
+
+        bspan = np.linalg.norm(mesh.extents) if mesh.extents is not None else 1.0
+        radius = max(0.05, float(bspan) * 0.16)
+
+        try:
+            from scipy.spatial import cKDTree
+
+            # Downsample query set on ultra-dense meshes while preserving speed
+            sample_idx = np.arange(n_verts) if n_verts <= 25000 else np.linspace(0, n_verts - 1, 25000, dtype=np.int64)
+            tree = cKDTree(verts[sample_idx])
+            k = min(14, len(sample_idx))
+            dists, idxs = tree.query(verts, k=k)
+            if k > 1:
+                nbrs = verts[sample_idx[idxs[:, 1:]]]  # (N, k-1, 3)
+                nbr_norms = norms[sample_idx[idxs[:, 1:]]]  # (N, k-1, 3)
+                delta = nbrs - verts[:, None, :]
+                dist_n = np.maximum(dists[:, 1:], 1e-6)
+                dir_n = delta / dist_n[:, :, None]
+
+                # Positive projection onto vertex normal -> geometry above local tangent plane -> occlusion
+                proj = np.sum(dir_n * norms[:, None, :], axis=2)
+                in_range = (dist_n < radius).astype(np.float64)
+                falloff = np.exp(-dist_n / max(1e-4, radius * 0.45))
+                occ = np.mean(np.clip(proj, 0.0, 1.0) * falloff * in_range, axis=1)
+                ao = np.clip(1.0 - occ * 2.15, 0.18, 1.0)
+
+                # Signed curvature: convex ridges stick out relative to neighbors (proj < 0) + normal variance
+                dot_nn = np.sum(nbr_norms * norms[:, None, :], axis=2)
+                ang_var = np.mean(np.clip(1.0 - dot_nn, 0.0, 1.0), axis=1)
+                convex_sign = -np.sign(np.mean(proj, axis=1))
+                curvature = np.clip(ang_var * 2.8 * np.where(convex_sign == 0, 1.0, convex_sign), -1.0, 1.0)
+        except Exception:
+            # Ground-contact gradient fallback when scipy is absent
+            z_min = float(verts[:, 2].min())
+            z_span = max(1e-4, float(verts[:, 2].max() - z_min))
+            ao = np.clip(0.55 + 0.45 * ((verts[:, 2] - z_min) / z_span), 0.25, 1.0)
+
+        return {
+            "vertex_ao": ao.astype(np.float32),
+            "vertex_curvature": curvature.astype(np.float32),
+        }
+
+    @staticmethod
     def _vertex_cluster_decimate(mesh: trimesh.Trimesh, target_faces: int) -> trimesh.Trimesh:
         """Pure-NumPy grid vertex clustering fallback when optional decimators are unavailable."""
         if len(mesh.faces) <= target_faces or target_faces < 4:

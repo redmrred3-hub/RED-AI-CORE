@@ -16,7 +16,9 @@ class IntentMatch:
 
 _BLENDER_PATTERNS = re.compile(
     r"\b(blender|open blender|bpy|cube|sphere|cylinder|table|chair|camera|lighting|light|"
-    r"unwrap|uvs?|bevel|subdivide|decimate|remesh|modifier|scene|collection|move|rotate|scale)\b",
+    r"unwrap|uvs?|bevel|subdivide|decimate|remesh|modifier|scene|collection|move|rotate|scale|"
+    r"animate|animation|turntable|rig|rigging|armature|skeleton|bones?|skinning|keyframe|"
+    r"hard\s*ops|hardops|hops|boxcutter|box\s*cutter|render\s+preview)\b",
     re.IGNORECASE,
 )
 _UNREAL_PATTERNS = re.compile(
@@ -25,12 +27,44 @@ _UNREAL_PATTERNS = re.compile(
 )
 _MATERIAL_PATTERNS = re.compile(
     r"\b(material|materials|texture|textures|pbr|albedo|roughness|metallic|metal|wood|wooden|"
-    r"concrete|rust|rusted|steel|armor|titanium|brass|gold|paint|shader|color|skin)\b",
+    r"concrete|rust|rusted|steel|armor|titanium|brass|gold|paint|shader|color|skin|bake|baked|ao|normal\s*map|curvature)\b",
     re.IGNORECASE,
 )
 _EXPLICIT_MATERIAL_REQUEST = re.compile(
-    r"\b(material|materials|texture|textures|pbr|albedo|roughness|metallic|shader|retexture|uv\s*texture)\b",
+    r"\b(material|materials|texture|textures|pbr|albedo|roughness|metallic|shader|retexture|uv\s*texture|bake\s+(?:ao|normal|pbr|textures?|maps?|curvature))\b",
     re.IGNORECASE,
+)
+_BAKE_PATTERNS = re.compile(
+    r"\b(bake|baked|baking)\b.*\b(ao|ambient occlusion|normal|roughness|combined|diffuse|curvature|cavity|textures?|maps?|pbr|anim|animation|keyframes?)\b|\bbake\s+(?:ao|normals?|textures?|maps?|animation|action)\b",
+    re.IGNORECASE,
+)
+_ANIM_PATTERNS = re.compile(
+    r"\b(animate|animation|turntable|rig|rigging|armature|skeleton|bones?|keyframe|walk\s*cycle|idle\s*pose|hover\s*anim|wave\s*anim)\b",
+    re.IGNORECASE,
+)
+_BLENDER_DIRECT_PHRASES = (
+    "open blender",
+    "in blender",
+    "create a cube",
+    "add a camera",
+    "create lighting",
+    "add lighting",
+    "unwrap the uv",
+    "wooden table",
+    "modify this object",
+    "scene",
+    "bevel",
+    "subdivide",
+    "hard ops",
+    "hardops",
+    "hops",
+    "boxcutter",
+    "box cutter",
+    "armature",
+    "rig",
+    "turntable",
+    "animate",
+    "render preview",
 )
 _GEOMETRY_PATTERNS = re.compile(
     r"\b(detailed|detail|optimize|optimise|cleanup|clean up|repair|normals|retopo|simplify|"
@@ -56,6 +90,11 @@ _IMAGE_REF_PATTERNS = re.compile(
 )
 
 
+def _append_unique(lst: List[str], item: str) -> None:
+    if item not in lst:
+        lst.append(item)
+
+
 def classify_intent(
     prompt: str = "",
     has_image: bool = False,
@@ -67,85 +106,74 @@ def classify_intent(
     reasons: List[str] = []
     secondary: List[str] = []
 
+    def _collect_secondary(exclude: str) -> None:
+        if exclude != "material_texture" and (_EXPLICIT_MATERIAL_REQUEST.search(lower) or (_BAKE_PATTERNS.search(lower) and "blender" not in lower)):
+            _append_unique(secondary, "material_texture")
+        if exclude != "blender_operation" and ("blender" in lower or _ANIM_PATTERNS.search(lower)):
+            _append_unique(secondary, "blender_operation")
+        if exclude != "unreal_export" and _UNREAL_PATTERNS.search(lower):
+            _append_unique(secondary, "unreal_export")
+
     if has_image and (not text or _IMAGE_REF_PATTERNS.search(lower) or not _BLENDER_PATTERNS.search(lower)):
         if _MATERIAL_PATTERNS.search(lower) and has_mesh:
             reasons.append("Mesh and material keywords present alongside image reference")
-            return IntentMatch("material_texture", 0.90, [], reasons)
+            _collect_secondary("material_texture")
+            return IntentMatch("material_texture", 0.90, secondary, reasons)
         reasons.append("Image input provided for Image-to-3D generation")
-        if _EXPLICIT_MATERIAL_REQUEST.search(lower):
-            secondary.append("material_texture")
-        if _UNREAL_PATTERNS.search(lower):
-            secondary.append("unreal_export")
+        _collect_secondary("image_to_3d")
         return IntentMatch("image_to_3d", 0.94, secondary, reasons)
 
     if _INSPECT_PATTERNS.search(lower) and not _CREATION_PATTERNS.search(lower) and "blender" not in lower:
         reasons.append("Mesh inspection and topology audit request detected")
         return IntentMatch("inspect_asset", 0.92, [], reasons)
 
-    if _ADVISORY_PATTERNS.search(lower) and not _CREATION_PATTERNS.search(lower) and not _BLENDER_PATTERNS.search(lower):
+    if _ADVISORY_PATTERNS.search(lower) and not _CREATION_PATTERNS.search(lower) and not _BLENDER_PATTERNS.search(lower) and not _BAKE_PATTERNS.search(lower):
         reasons.append("Conversational question or 3D engineering advisory request detected")
         return IntentMatch("assistant_advice", 0.90, [], reasons)
 
-    if _UNREAL_PATTERNS.search(lower) and not _CREATION_PATTERNS.search(lower) and not _BLENDER_PATTERNS.search(lower):
+    if _UNREAL_PATTERNS.search(lower) and not _CREATION_PATTERNS.search(lower) and not _BLENDER_PATTERNS.search(lower) and not _BAKE_PATTERNS.search(lower):
         reasons.append("Unreal Engine export keywords matched")
         return IntentMatch("unreal_export", 0.92, [], reasons)
 
-    # Explicit Blender command or Blender-targeted primitive/scene operation
-    if "blender" in lower or (
-        _BLENDER_PATTERNS.search(lower)
-        and any(
-            kw in lower
-            for kw in (
-                "open blender",
-                "in blender",
-                "create a cube",
-                "add a camera",
-                "create lighting",
-                "add lighting",
-                "unwrap the uv",
-                "wooden table",
-                "modify this object",
-                "scene",
-                "bevel",
-                "subdivide",
-            )
+    # Explicit Blender / animation / rigging / Cycles-baking command
+    wants_blender_direct = (
+        "blender" in lower
+        or ("bake" in lower and _ANIM_PATTERNS.search(lower))
+        or (
+            _BLENDER_PATTERNS.search(lower)
+            and any(kw in lower for kw in _BLENDER_DIRECT_PHRASES)
         )
+    )
+    if wants_blender_direct and not (
+        _CREATION_PATTERNS.search(lower)
+        and re.search(r"\b(vehicle|tank|ship|spaceship|mech|robot|building|bunker|weapon|rifle|sword|crate|barrel|drone|helmet|dragon)\b", lower)
+        and "in blender" not in lower
+        and "open blender" not in lower
     ):
-        reasons.append("Explicit Blender operation or scene instruction detected")
-        if _UNREAL_PATTERNS.search(lower):
-            secondary.append("unreal_export")
+        reasons.append("Explicit Blender operation, animation, rigging, or scene instruction detected")
         if _EXPLICIT_MATERIAL_REQUEST.search(lower):
-            secondary.append("material_texture")
+            _append_unique(secondary, "material_texture")
+        if _UNREAL_PATTERNS.search(lower):
+            _append_unique(secondary, "unreal_export")
         return IntentMatch("blender_operation", 0.93, secondary, reasons)
 
-    # Requests modifying an existing mesh ("Make this object more detailed", "Add materials to this model")
+    # Requests modifying/optimizing an existing mesh
     if _GEOMETRY_PATTERNS.search(lower) and (
         has_mesh or any(ref in lower for ref in ("this object", "this model", "this mesh", "the mesh", "it", "optimize", "decimate", "repair"))
     ):
         reasons.append("Geometry optimization/detailing request on existing model")
-        if _EXPLICIT_MATERIAL_REQUEST.search(lower):
-            secondary.append("material_texture")
-        if _UNREAL_PATTERNS.search(lower):
-            secondary.append("unreal_export")
+        _collect_secondary("geometry_process")
         return IntentMatch("geometry_process", 0.89, secondary, reasons)
 
-    if _MATERIAL_PATTERNS.search(lower) and (
+    # Baking / PBR texturing on existing mesh
+    if (_MATERIAL_PATTERNS.search(lower) or _BAKE_PATTERNS.search(lower)) and (
         has_mesh
         or _EXPLICIT_MATERIAL_REQUEST.search(lower)
-        or any(ref in lower for ref in ("this object", "this model", "this mesh", "add materials", "apply a material"))
+        or _BAKE_PATTERNS.search(lower)
+        or any(ref in lower for ref in ("this object", "this model", "this mesh", "add materials", "apply a material", "apply "))
     ) and not _CREATION_PATTERNS.search(lower):
-        reasons.append("Material/texture assignment request on existing model")
-        if _UNREAL_PATTERNS.search(lower):
-            secondary.append("unreal_export")
-        return IntentMatch("material_texture", 0.91, secondary, reasons)
-
-    # Explicit "Add/Apply <preset> material(s) to this model" even if "make" is absent
-    if _MATERIAL_PATTERNS.search(lower) and any(
-        ref in lower for ref in ("this object", "this model", "this mesh", "add materials", "apply a material", "apply ")
-    ):
-        reasons.append("Explicit material/texture assignment request")
-        if _UNREAL_PATTERNS.search(lower):
-            secondary.append("unreal_export")
+        reasons.append("Material/texture/baking request on model")
+        _collect_secondary("material_texture")
         return IntentMatch("material_texture", 0.91, secondary, reasons)
 
     if _UNREAL_PATTERNS.search(lower) and not _CREATION_PATTERNS.search(lower):
@@ -154,21 +182,16 @@ def classify_intent(
 
     if text and _CREATION_PATTERNS.search(lower):
         reasons.append("3D asset creation prompt detected")
-        if _EXPLICIT_MATERIAL_REQUEST.search(lower):
-            secondary.append("material_texture")
-        if _UNREAL_PATTERNS.search(lower):
-            secondary.append("unreal_export")
+        _collect_secondary("text_to_3d")
         return IntentMatch("text_to_3d", 0.88, secondary, reasons)
 
     if has_mesh and _BLENDER_PATTERNS.search(lower):
-        return IntentMatch("blender_operation", 0.80, [], ["Mesh context with Blender modifier keywords"])
+        _collect_secondary("blender_operation")
+        return IntentMatch("blender_operation", 0.84, secondary, ["Mesh context with Blender/animation keywords"])
 
     if text:
         reasons.append("Defaulting free-form object description to Text-to-3D pipeline")
-        if _EXPLICIT_MATERIAL_REQUEST.search(lower):
-            secondary.append("material_texture")
-        if _UNREAL_PATTERNS.search(lower):
-            secondary.append("unreal_export")
+        _collect_secondary("text_to_3d")
         return IntentMatch("text_to_3d", 0.72, secondary, reasons)
 
     if has_mesh:

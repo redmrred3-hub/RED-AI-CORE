@@ -23,8 +23,27 @@ def _make_box(
     rotate_x: float = 0.0,
     rotate_y: float = 0.0,
     rotate_z: float = 0.0,
+    bevel: float = 0.035,
 ) -> trimesh.Trimesh:
-    box = trimesh.creation.box(extents=extents)
+    """Build a watertight 45-degree chamfered box so edges catch baked highlights cleanly."""
+    hx, hy, hz = extents[0] * 0.5, extents[1] * 0.5, extents[2] * 0.5
+    b = min(bevel, hx * 0.35, hy * 0.35, hz * 0.35)
+    if b > 1e-4:
+        # 24 chamfer vertices arranged as inset rectangles on all 6 faces -> convex hull produces clean 45-deg bevels
+        pts = np.array([
+            # Top/Bottom faces inset in X/Y
+            [-hx + b, -hy + b, hz], [hx - b, -hy + b, hz], [hx - b, hy - b, hz], [-hx + b, hy - b, hz],
+            [-hx + b, -hy + b, -hz], [hx - b, -hy + b, -hz], [hx - b, hy - b, -hz], [-hx + b, hy - b, -hz],
+            # Left/Right faces inset in Y/Z
+            [hx, -hy + b, -hz + b], [hx, hy - b, -hz + b], [hx, hy - b, hz - b], [hx, -hy + b, hz - b],
+            [-hx, -hy + b, -hz + b], [-hx, hy - b, -hz + b], [-hx, hy - b, hz - b], [-hx, -hy + b, hz - b],
+            # Front/Back faces inset in X/Z
+            [-hx + b, hy, -hz + b], [hx - b, hy, -hz + b], [hx - b, hy, hz - b], [-hx + b, hy, hz - b],
+            [-hx + b, -hy, -hz + b], [hx - b, -hy, -hz + b], [hx - b, -hy, hz - b], [-hx + b, -hy, hz - b],
+        ], dtype=np.float64)
+        box = trimesh.convex.convex_hull(pts)
+    else:
+        box = trimesh.creation.box(extents=extents)
     if rotate_x:
         box.apply_transform(trimesh.transformations.rotation_matrix(rotate_x, [1, 0, 0]))
     if rotate_y:
@@ -75,21 +94,35 @@ def build_procedural_mesh(
     lower = (prompt or "").lower()
     parts: List[trimesh.Trimesh] = []
 
-    if archetype == "vehicle" or any(k in lower for k in ("vehicle", "tank", "rover", "apc", "car", "drone")):
-        # Armored chassis + upper deck + sloped glacis + reactive armor skirt + turret + sensor pod + coax barrel + 6 wheels
-        parts.append(_make_box((2.3, 4.4, 0.72), (0.0, 0.0, 0.78)))
-        parts.append(_make_box((2.15, 1.0, 0.48), (0.0, 2.05, 0.68), rotate_x=-0.35))
-        parts.append(_make_box((2.10, 0.9, 0.42), (0.0, -2.05, 0.75), rotate_x=0.25))
-        parts.append(_make_box((1.65, 2.1, 0.50), (0.0, -0.15, 1.38)))
-        parts.append(_make_box((1.15, 1.25, 0.36), (0.0, -0.2, 1.70)))
-        parts.append(_make_box((0.42, 0.42, 0.24), (-0.42, -0.35, 1.98)))
-        parts.append(_make_cylinder(0.11, 2.35, (0.0, 1.30, 1.66), rotate_x=np.pi / 2))
-        parts.append(_make_cylinder(0.16, 0.36, (0.0, 2.48, 1.66), rotate_x=np.pi / 2))
+    if archetype == "vehicle" and any(k in lower for k in ("ship", "spaceship", "starfighter", "shuttle", "aircraft")):
+        # Swept sci-fi starfighter / spaceship hull + split cockpit canopy + dual wing pylons + twin thrusters
+        parts.append(_make_box((1.15, 3.8, 0.58), (0.0, 0.0, 0.72), bevel=0.14))
+        parts.append(_make_cone(0.55, 1.55, (0.0, 2.55, 0.68), rotate_x=-np.pi / 2, sections=24))
+        parts.append(_make_box((0.68, 1.45, 0.34), (0.0, 0.45, 1.06), rotate_x=-0.12, bevel=0.10))
+        parts.append(_make_box((0.76, 1.15, 0.24), (0.0, -0.75, 1.04), bevel=0.06))
+        for sx in (-1.0, 1.0):
+            parts.append(_make_box((1.95, 1.10, 0.12), (sx * 1.38, -0.25, 0.68), rotate_y=sx * 0.10, rotate_z=sx * 0.24, bevel=0.04))
+            parts.append(_make_box((0.18, 1.40, 0.38), (sx * 2.25, -0.45, 0.74), bevel=0.04))
+            parts.append(_make_cylinder(0.24, 1.45, (sx * 0.85, -1.05, 0.72), rotate_x=np.pi / 2))
+            parts.append(_make_cylinder(0.17, 0.22, (sx * 0.85, -1.82, 0.72), rotate_x=np.pi / 2))
+
+    elif archetype == "vehicle" or any(k in lower for k in ("vehicle", "tank", "rover", "apc", "car", "drone")):
+        # Armored chassis + sloped glacis + treads/skirts + turret cupola + coax gun + reactive armor + 8 wheels
+        parts.append(_make_box((2.3, 4.4, 0.72), (0.0, 0.0, 0.78), bevel=0.08))
+        parts.append(_make_box((2.15, 1.1, 0.48), (0.0, 2.05, 0.68), rotate_x=-0.38, bevel=0.08))
+        parts.append(_make_box((2.10, 0.95, 0.44), (0.0, -2.05, 0.75), rotate_x=0.25, bevel=0.07))
+        parts.append(_make_box((1.72, 2.15, 0.52), (0.0, -0.15, 1.38), bevel=0.10))
+        parts.append(_make_cylinder(0.42, 0.20, (0.35, -0.35, 1.68)))
+        parts.append(_make_box((1.15, 1.25, 0.36), (0.0, -0.2, 1.62), bevel=0.07))
+        parts.append(_make_box((0.42, 0.42, 0.26), (-0.42, -0.35, 1.88), bevel=0.04))
+        parts.append(_make_cylinder(0.11, 2.45, (0.0, 1.35, 1.56), rotate_x=np.pi / 2))
+        parts.append(_make_cylinder(0.16, 0.38, (0.0, 2.58, 1.56), rotate_x=np.pi / 2))
         for sx in (-1.28, 1.28):
-            parts.append(_make_box((0.28, 4.1, 0.16), (sx * 0.92, 0.0, 1.08)))
-            for sy in (-1.45, 0.0, 1.45):
-                parts.append(_make_cylinder(0.45, 0.42, (sx, sy, 0.45), rotate_y=np.pi / 2))
-                parts.append(_make_cylinder(0.22, 0.48, (sx, sy, 0.45), rotate_y=np.pi / 2))
+            parts.append(_make_box((0.28, 4.25, 0.24), (sx * 0.92, 0.0, 1.04), bevel=0.04))
+            parts.append(_make_box((0.36, 4.30, 0.14), (sx * 0.98, 0.0, 0.12), bevel=0.03))
+            for sy in (-1.55, -0.52, 0.52, 1.55):
+                parts.append(_make_cylinder(0.40, 0.42, (sx, sy, 0.44), rotate_y=np.pi / 2))
+                parts.append(_make_cylinder(0.19, 0.48, (sx, sy, 0.44), rotate_y=np.pi / 2))
 
     elif archetype == "building" or any(k in lower for k in ("building", "house", "bunker", "tower", "warehouse", "ruin")):
         parts.append(_make_box((6.8, 5.8, 0.38), (0.0, 0.0, 0.19)))
@@ -193,6 +226,12 @@ def build_procedural_mesh(
         parts.append(_make_cylinder(0.32, 1.62, (0.0, 0.0, 0.60), rotate_y=np.pi / 2))
 
     combined = trimesh.util.concatenate(parts)
+    # Center horizontally and ground bottom on Z=0 for clean Blender & Unreal pivot placement
+    if combined.bounds is not None:
+        bx = 0.5 * (combined.bounds[0][0] + combined.bounds[1][0])
+        by = 0.5 * (combined.bounds[0][1] + combined.bounds[1][1])
+        bz = combined.bounds[0][2]
+        combined.apply_translation((-bx, -by, -bz))
 
     if dimensions:
         ext = np.maximum(combined.extents, 1e-6)
@@ -440,6 +479,22 @@ class TextTo3DEngine:
             export_formats=[f for f in formats if f.lower() in self.core.geometry.SUPPORTED_FORMATS],
         )
         final_path = Path(geom_res["mesh_path"])
+        baked_maps: Optional[Dict[str, str]] = None
+        if project_colors and final_path.suffix.lower() == ".glb":
+            try:
+                tex_res = self.core.texture.apply_material(
+                    mesh_path=final_path,
+                    prompt=prompt,
+                    preset=parsed["material_preset"],
+                    output_path=final_path,
+                    resolution=512,
+                    prefer_hunyuan_paint=False,
+                    bake_mesh_maps=True,
+                )
+                baked_maps = tex_res.get("texture_maps")
+                geom_res["exports"].setdefault("glb", {})["size_bytes"] = final_path.stat().st_size
+            except Exception as exc:
+                log.debug("Auto PBR baking skipped on fallback mesh: %s", exc)
         elapsed = round(time.perf_counter() - t0, 2)
 
         fbx_status = None
@@ -477,6 +532,7 @@ class TextTo3DEngine:
             "prompt": prompt,
             "enhanced_prompt": parsed["enhanced_prompt"],
             "archetype": parsed["archetype"],
+            "baked_textures": baked_maps,
             "reference_image": None,
             "mesh_path": str(final_path),
             "glb_path": str(geom_res["exports"].get("glb", {}).get("path", final_path)),

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 import pygltflib
 import trimesh
 
@@ -29,7 +29,10 @@ MATERIAL_PRESETS: Dict[str, PBRMaterialPreset] = {
     "military_armor": PBRMaterialPreset("military_armor", (72, 82, 60), (46, 54, 38), (118, 126, 108), 0.52, 0.45, "armor", 2.2),
     "weathered_concrete": PBRMaterialPreset("weathered_concrete", (138, 136, 130), (88, 86, 80), (62, 60, 56), 0.90, 0.0, "concrete", 3.0),
     "oak_wood": PBRMaterialPreset("oak_wood", (152, 98, 52), (96, 56, 28), (64, 36, 18), 0.58, 0.0, "wood", 1.9),
+    "polished_oak": PBRMaterialPreset("polished_oak", (166, 110, 56), (112, 68, 32), (82, 46, 20), 0.24, 0.0, "wood", 1.4),
+    "dark_walnut": PBRMaterialPreset("dark_walnut", (58, 32, 18), (34, 18, 10), (78, 44, 24), 0.42, 0.0, "wood", 1.7),
     "brushed_steel": PBRMaterialPreset("brushed_steel", (186, 192, 200), (144, 152, 162), (220, 226, 232), 0.26, 0.95, "brushed", 1.4),
+    "dark_industrial": PBRMaterialPreset("dark_industrial", (42, 46, 52), (26, 29, 34), (88, 94, 104), 0.46, 0.78, "armor", 2.0),
     "titanium_scifi": PBRMaterialPreset("titanium_scifi", (166, 174, 186), (104, 112, 126), (212, 220, 230), 0.30, 0.88, "armor", 1.8),
     "gold_brass": PBRMaterialPreset("gold_brass", (212, 170, 74), (142, 106, 36), (242, 212, 128), 0.24, 0.96, "brushed", 1.3),
     "carbon_fiber": PBRMaterialPreset("carbon_fiber", (34, 38, 44), (16, 18, 22), (62, 68, 78), 0.30, 0.28, "carbon", 2.0),
@@ -63,9 +66,12 @@ def resolve_preset_name(prompt: str = "", explicit_preset: Optional[str] = None)
         return explicit_preset
     lower = (prompt or "").lower()
     mapping = [
+        ("dark_walnut", ("dark walnut", "walnut", "espresso", "mahogany")),
+        ("polished_oak", ("polished oak", "glossy oak", "varnished wood", "varnished oak")),
+        ("dark_industrial", ("dark industrial", "industrial dark", "dark metal", "charcoal metal")),
         ("military_armor", ("military", "armor", "tank", "camo", "olive", "vehicle")),
         ("weathered_concrete", ("concrete", "abandoned", "building", "brick", "stone", "bunker")),
-        ("oak_wood", ("wood", "wooden", "oak", "table", "timber", "plank", "walnut")),
+        ("oak_wood", ("wood", "wooden", "oak", "table", "timber", "plank")),
         ("gold_brass", ("gold", "golden", "brass", "bronze", "copper")),
         ("titanium_scifi", ("titanium", "aerospace", "alloy", "spaceship", "hull")),
         ("rusted_iron", ("rust", "rusted", "corroded", "scrap")),
@@ -164,14 +170,75 @@ def _height_to_normal_map(height: np.ndarray, strength: float = 2.0) -> np.ndarr
     return np.clip(rgb * 255.0, 0, 255).astype(np.uint8)
 
 
+def bake_mesh_uv_guides(
+    mesh: trimesh.Trimesh,
+    vertex_ao: np.ndarray,
+    vertex_curvature: np.ndarray,
+    resolution: int = 512,
+) -> Dict[str, np.ndarray]:
+    """Rasterize per-vertex geometric AO & edge curvature onto the mesh's 2D UV layout."""
+    res = max(128, min(2048, int(resolution)))
+    uvs = getattr(getattr(mesh, "visual", None), "uv", None)
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+    if uvs is None or len(uvs) != len(mesh.vertices) or len(faces) == 0:
+        return {
+            "ao": np.ones((res, res), dtype=np.float32),
+            "wear": np.zeros((res, res), dtype=np.float32),
+        }
+
+    uv_arr = np.clip(np.asarray(uvs, dtype=np.float32), 0.0, 1.0)
+    # PIL Y=0 is top while UV V=0 is bottom
+    px_x = uv_arr[:, 0] * (res - 1)
+    px_y = (1.0 - uv_arr[:, 1]) * (res - 1)
+
+    ao_img = Image.new("L", (res, res), 0)
+    wear_img = Image.new("L", (res, res), 0)
+    mask_img = Image.new("L", (res, res), 0)
+
+    draw_ao = ImageDraw.Draw(ao_img)
+    draw_wear = ImageDraw.Draw(wear_img)
+    draw_mask = ImageDraw.Draw(mask_img)
+
+    # Subsample ultra-dense meshes slightly if >40k faces while painting solid islands
+    step = 1 if len(faces) <= 40000 else max(1, len(faces) // 40000)
+    f_slice = faces[::step]
+    f_ao = np.mean(vertex_ao[f_slice], axis=1)
+    f_curv = np.clip(np.mean(vertex_curvature[f_slice], axis=1), 0.0, 1.0)
+
+    for idx in range(len(f_slice)):
+        a, b, c = f_slice[idx]
+        poly = [
+            (float(px_x[a]), float(px_y[a])),
+            (float(px_x[b]), float(px_y[b])),
+            (float(px_x[c]), float(px_y[c])),
+        ]
+        ao_val = int(np.clip(round(float(f_ao[idx]) * 255.0), 30, 255))
+        wear_val = int(np.clip(round(float(f_curv[idx]) * 255.0), 0, 255))
+        draw_ao.polygon(poly, fill=ao_val, outline=ao_val)
+        draw_wear.polygon(poly, fill=wear_val, outline=wear_val)
+        draw_mask.polygon(poly, fill=255, outline=255)
+
+    # Dilate painted UV islands to prevent dark seam gutters and smooth transitions
+    ao_dil = ao_img.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(radius=1.2))
+    wear_dil = wear_img.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(radius=1.4))
+    cov = np.asarray(mask_img.filter(ImageFilter.MaxFilter(5)), dtype=np.float32) > 127
+
+    ao_arr = np.asarray(ao_dil, dtype=np.float32) / 255.0
+    wear_arr = np.asarray(wear_dil, dtype=np.float32) / 255.0
+    ao_out = np.where(cov, np.clip(ao_arr, 0.22, 1.0), 0.92).astype(np.float32)
+    wear_out = np.where(cov, np.clip(wear_arr, 0.0, 1.0), 0.0).astype(np.float32)
+    return {"ao": ao_out, "wear": wear_out}
+
+
 def generate_pbr_texture_maps(
     preset_name: str,
     output_dir: Path,
     resolution: int = 512,
     seed: int = 42,
     prompt: str = "",
+    baked_guides: Optional[Dict[str, np.ndarray]] = None,
 ) -> Dict[str, Any]:
-    """Generate structured tileable Albedo, Roughness, Metallic, Normal, AO, and ORM maps."""
+    """Generate structured tileable Albedo, Roughness, Metallic, Normal, AO, and ORM maps (with optional baked mesh AO/edge wear)."""
     base_preset = MATERIAL_PRESETS.get(preset_name, MATERIAL_PRESETS["brushed_steel"])
     preset = modulate_preset(base_preset, prompt=prompt)
     output_dir = Path(output_dir)
@@ -269,6 +336,22 @@ def generate_pbr_texture_maps(
         height_map = noise * 0.5 + fine * 0.35
 
     albedo = np.clip(albedo_f, 0, 255).astype(np.uint8)
+    if baked_guides is not None:
+        baked_ao = baked_guides.get("ao")
+        baked_wear = baked_guides.get("wear")
+        if baked_ao is not None and baked_ao.shape == (res, res):
+            ao_map = np.clip(ao_map * (0.45 + 0.55 * baked_ao), 0.18, 1.0)
+            albedo_f = albedo_f * (0.62 + 0.38 * baked_ao[..., None])
+            roughness_map = np.clip(roughness_map + (1.0 - baked_ao) * 0.16, 0.10, 0.98)
+            height_map = height_map - (1.0 - baked_ao) * 0.18
+        if baked_wear is not None and baked_wear.shape == (res, res):
+            wear_mask = np.clip(baked_wear * (0.45 + 0.55 * noise), 0.0, 1.0)
+            albedo_f = albedo_f * (1.0 - wear_mask[..., None] * 0.55) + ca * (wear_mask[..., None] * 0.55)
+            roughness_map = np.clip(roughness_map - wear_mask * 0.22, 0.08, 0.96)
+            metallic_map = np.clip(metallic_map + wear_mask * 0.38, 0.0, 1.0)
+            height_map = height_map + wear_mask * 0.12
+        albedo = np.clip(albedo_f, 0, 255).astype(np.uint8)
+
     roughness = np.clip(roughness_map * 255.0, 12, 250).astype(np.uint8)
     metallic = np.clip(metallic_map * 255.0, 0, 255).astype(np.uint8)
     ao = np.clip(ao_map * 255.0, 50, 255).astype(np.uint8)

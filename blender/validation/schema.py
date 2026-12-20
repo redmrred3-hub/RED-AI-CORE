@@ -11,27 +11,42 @@ ALLOWED_PRIMITIVES: Set[str] = {"cube", "sphere", "cylinder", "cone", "plane", "
 ALLOWED_PROP_TYPES: Set[str] = {"barrel", "crate", "pillar", "pedestal", "archway"}
 ALLOWED_MODIFIERS: Set[str] = {"subdivide", "bevel", "decimate", "smooth", "solidify", "remesh", "shade_smooth"}
 ALLOWED_UV_MODES: Set[str] = {"smart_project", "cube_project", "lightmap_pack"}
-ALLOWED_LIGHT_MODES: Set[str] = {"studio_3point", "sun_sky", "cyber_neon", "area"}
+ALLOWED_LIGHT_MODES: Set[str] = {"studio_3point", "sun_sky", "cyber_neon", "area", "low_key", "high_key", "cinematic"}
+ALLOWED_RIG_PRESETS: Set[str] = {"spine_chain", "biped_simple", "turret_rig", "mech_limb", "single_bone"}
+ALLOWED_ANIM_PRESETS: Set[str] = {"turntable", "hover", "wave", "idle_breathe", "walk_bounce", "pulse", "recoil"}
+ALLOWED_BAKE_TYPES: Set[str] = {"AO", "NORMAL", "ROUGHNESS", "DIFFUSE", "EMIT", "COMBINED"}
+ALLOWED_HOPS_OPS: Set[str] = {"sharpen", "bevel_finish", "weighted_normals", "mirror", "array", "solidify", "clean_mesh", "smart_apply"}
+ALLOWED_BC_OPS: Set[str] = {"box_cut", "circle_cut", "ngon_cut", "slice_cut", "inset_cut"}
 ALLOWED_IMPORT_EXTS: Set[str] = {".glb", ".gltf", ".obj", ".fbx", ".stl", ".ply"}
 ALLOWED_EXPORT_EXTS: Set[str] = {"glb", "fbx", "obj", "stl"}
+ALLOWED_RENDER_EXTS: Set[str] = {".png", ".jpg", ".jpeg"}
 
 ACTION_SPECS: Dict[str, Dict[str, Any]] = {
     "ping": {"destructive": False, "description": "Check Blender bridge liveness and version."},
-    "inspect_scene": {"destructive": False, "description": "Return objects, poly counts, materials, lights, and cameras."},
+    "inspect_addons": {"destructive": False, "description": "List installed Blender add-ons (Hard Ops, Boxcutter, Rigify)."},
+    "inspect_scene": {"destructive": False, "description": "Return objects, poly counts, materials, animations, lights, and cameras."},
+    "undo_step": {"destructive": False, "description": "Undo 1..10 recent Blender steps."},
     "create_primitive": {"destructive": False, "description": "Create a Blender primitive mesh."},
     "build_wooden_table": {"destructive": False, "description": "Build a multi-part procedural wooden table in Blender."},
     "build_procedural_prop": {"destructive": False, "description": "Build a multi-part barrel, crate, pillar, pedestal, or archway in Blender."},
     "import_asset": {"destructive": False, "description": "Import a validated 3D asset file into the Blender scene."},
     "transform_object": {"destructive": False, "description": "Translate, rotate, or scale a named or active object."},
     "modify_geometry": {"destructive": False, "description": "Apply safe geometry modifiers (subdivide, bevel, decimate, etc.)."},
+    "hardops_workflow": {"destructive": False, "description": "Hard Ops bevel finish, sharpen, weighted normals, mirror, array, solidify, clean, or apply."},
+    "boxcutter_workflow": {"destructive": False, "description": "Boxcutter boolean box/circle/ngon/slice/inset cuts with optional array & bevel."},
     "create_pbr_material": {"destructive": False, "description": "Create a Principled BSDF material compatible with Blender 5.1."},
     "assign_material": {"destructive": False, "description": "Assign an existing material to an object."},
     "unwrap_uvs": {"destructive": False, "description": "Unwrap mesh UVs using Smart UV Project, Cube Project, or Lightmap Pack."},
+    "bake_textures": {"destructive": False, "description": "Bake Cycles AO, Normal, Roughness, Diffuse, or Combined PNG maps."},
+    "create_armature": {"destructive": False, "description": "Build an armature rig fitted to object bounds with auto vertex weights."},
+    "animate_object": {"destructive": False, "description": "Keyframe turntable, hover, wave, idle, walk, pulse, or recoil animation."},
+    "bake_animation": {"destructive": False, "description": "Bake object or armature animation into clean Action keyframes for UE5/GLB."},
     "setup_camera": {"destructive": False, "description": "Add or configure a scene camera."},
     "setup_lighting": {"destructive": False, "description": "Create studio, sun/sky, or cyber-neon lighting rigs."},
+    "render_preview": {"destructive": False, "description": "Render an EEVEE/Cycles PNG preview of the scene."},
     "organize_scene": {"destructive": False, "description": "Organize collections, apply transforms, and rename objects."},
-    "prepare_unreal_export": {"destructive": False, "description": "Apply UE 5.8 scale, naming, UV, and transform preparation."},
-    "export_asset": {"destructive": False, "description": "Export selected or active assets to FBX, GLB, OBJ, or STL."},
+    "prepare_unreal_export": {"destructive": False, "description": "Apply UE 5.8 scale, naming, UV, animation, and transform preparation."},
+    "export_asset": {"destructive": False, "description": "Export selected or active assets (with animations) to FBX, GLB, OBJ, or STL."},
     "delete_object": {"destructive": True, "description": "Delete a specific object (requires explicit confirmation)."},
     "clear_scene": {"destructive": True, "description": "Remove all objects in the scene (requires explicit confirmation)."},
 }
@@ -79,6 +94,22 @@ def validate_blender_operation(
         if not (0.001 <= size <= 1000.0):
             raise ValidationError("Primitive size must be between 0.001 and 1000.0 meters.", code="INVALID_PARAM")
         params["size"] = size
+        if "scale" in params:
+            sc = [float(v) for v in params["scale"]]
+            if len(sc) != 3 or any(not (0.001 <= v <= 1000.0) for v in sc):
+                raise ValidationError("Primitive scale must be 3 positive finite numbers [0.001..1000].", code="INVALID_PARAM")
+            params["scale"] = sc
+
+    elif action == "build_wooden_table":
+        for dim_key, dflt in (("width_m", 1.8), ("depth_m", 0.95), ("height_m", 0.76)):
+            val = float(params.get(dim_key, dflt))
+            if not (0.15 <= val <= 20.0):
+                raise ValidationError(f"Table '{dim_key}' must be between 0.15 and 20.0 meters.", code="INVALID_PARAM")
+            params[dim_key] = val
+        legs = int(params.get("legs", 4))
+        if legs not in (1, 2, 3, 4, 6):
+            raise ValidationError("Table leg count must be 1, 2, 3, 4, or 6.", code="INVALID_PARAM")
+        params["legs"] = legs
 
     elif action == "build_procedural_prop":
         prop_type = str(params.get("prop_type", "crate")).lower()
@@ -90,11 +121,52 @@ def validate_blender_operation(
             raise ValidationError("Prop scale must be between 0.05 and 100.0.", code="INVALID_PARAM")
         params["scale"] = scale
 
+    elif action == "transform_object":
+        if "scale" in params:
+            sc = [float(v) for v in params["scale"]]
+            if len(sc) != 3 or any(not (0.005 <= abs(v) <= 200.0) for v in sc):
+                raise ValidationError("Transform scale components must be within [0.005..200.0].", code="INVALID_PARAM")
+            params["scale"] = sc
+        if "rotation_deg" in params:
+            rot = [float(v) for v in params["rotation_deg"]]
+            if len(rot) != 3:
+                raise ValidationError("Transform rotation_deg must have 3 components.", code="INVALID_PARAM")
+            params["rotation_deg"] = rot
+        params["relative"] = bool(params.get("relative", False))
+
     elif action == "modify_geometry":
         mod = str(params.get("operation", "subdivide")).lower()
         if mod not in ALLOWED_MODIFIERS:
             raise ValidationError(f"Unsupported geometry operation '{mod}'.", code="INVALID_MODIFIER")
         params["operation"] = mod
+        if "width" in params:
+            w = float(params["width"])
+            if not (0.0005 <= w <= 0.5):
+                raise ValidationError("Bevel width must be between 0.0005 and 0.5 meters.", code="INVALID_PARAM")
+            params["width"] = w
+        if "segments" in params:
+            params["segments"] = max(1, min(12, int(params["segments"])))
+        if "levels" in params:
+            params["levels"] = max(1, min(4, int(params["levels"])))
+        if "ratio" in params:
+            r = float(params["ratio"])
+            if not (0.05 <= r <= 1.0):
+                raise ValidationError("Decimate ratio must be between 0.05 and 1.0.", code="INVALID_PARAM")
+            params["ratio"] = r
+
+    elif action == "create_pbr_material":
+        if "roughness" in params:
+            r = float(params["roughness"])
+            if not (0.0 <= r <= 1.0):
+                raise ValidationError("Material roughness must be between 0.0 and 1.0.", code="INVALID_PARAM")
+            params["roughness"] = r
+        if "metallic" in params:
+            m = float(params["metallic"])
+            if not (0.0 <= m <= 1.0):
+                raise ValidationError("Material metallic must be between 0.0 and 1.0.", code="INVALID_PARAM")
+            params["metallic"] = m
+        if "emission_strength" in params:
+            params["emission_strength"] = max(0.0, min(50.0, float(params["emission_strength"])))
 
     elif action == "unwrap_uvs":
         mode = str(params.get("mode", "smart_project")).lower()
@@ -102,11 +174,26 @@ def validate_blender_operation(
             raise ValidationError(f"Unsupported UV unwrap mode '{mode}'.", code="INVALID_UV_MODE")
         params["mode"] = mode
 
+    elif action == "setup_camera":
+        if "lens_mm" in params:
+            lens = float(params["lens_mm"])
+            if not (10.0 <= lens <= 250.0):
+                raise ValidationError("Camera focal length must be between 10mm and 250mm.", code="INVALID_PARAM")
+            params["lens_mm"] = lens
+        if "lens_type" in params:
+            lt = str(params["lens_type"]).upper()
+            params["lens_type"] = lt if lt in {"PERSP", "ORTHO"} else "PERSP"
+
     elif action == "setup_lighting":
         rig = str(params.get("rig", "studio_3point")).lower()
         if rig not in ALLOWED_LIGHT_MODES:
             raise ValidationError(f"Unsupported lighting rig '{rig}'.", code="INVALID_LIGHT_RIG")
         params["rig"] = rig
+        if "energy" in params:
+            en = float(params["energy"])
+            if not (0.1 <= en <= 100000.0):
+                raise ValidationError("Lighting energy must be between 0.1 and 100000.0.", code="INVALID_PARAM")
+            params["energy"] = en
 
     elif action == "import_asset":
         raw_path = params.get("filepath")
@@ -135,6 +222,95 @@ def validate_blender_operation(
                 raise SecurityError(f"Export path outside allowed roots: {out_p}", code="PATH_TRAVERSAL_BLOCKED")
         params["format"] = fmt
         params["filepath"] = str(out_p)
+
+    elif action == "create_armature":
+        preset = str(params.get("preset", "spine_chain")).lower()
+        if preset not in ALLOWED_RIG_PRESETS:
+            raise ValidationError(f"Unsupported rig preset '{preset}'.", code="INVALID_RIG_PRESET")
+        params["preset"] = preset
+        params["bones_count"] = max(1, min(16, int(params.get("bones_count", 3))))
+        bind = str(params.get("bind_weights", "AUTOMATIC")).upper()
+        if bind not in {"AUTOMATIC", "ENVELOPE", "NONE"}:
+            bind = "AUTOMATIC"
+        params["bind_weights"] = bind
+
+    elif action == "animate_object":
+        preset = str(params.get("preset", "turntable")).lower()
+        if preset not in ALLOWED_ANIM_PRESETS:
+            raise ValidationError(f"Unsupported animation preset '{preset}'.", code="INVALID_ANIM_PRESET")
+        params["preset"] = preset
+        f_start = max(1, int(params.get("frame_start", 1)))
+        f_end = max(f_start + 8, min(f_start + 1200, int(params.get("frame_end", 120))))
+        params["frame_start"] = f_start
+        params["frame_end"] = f_end
+        params["fps"] = max(12, min(120, int(params.get("fps", 24))))
+        params["axis"] = str(params.get("axis", "Z")).upper() if str(params.get("axis", "Z")).upper() in {"X", "Y", "Z"} else "Z"
+        params["amplitude"] = float(params.get("amplitude", 1.0))
+
+    elif action == "bake_animation":
+        f_start = max(1, int(params.get("frame_start", 1)))
+        f_end = max(f_start + 1, min(f_start + 1200, int(params.get("frame_end", 120))))
+        params["frame_start"] = f_start
+        params["frame_end"] = f_end
+        params["clear_constraints"] = bool(params.get("clear_constraints", False))
+
+    elif action == "bake_textures":
+        raw_dir = params.get("output_dir")
+        if not raw_dir:
+            raise ValidationError("bake_textures requires 'output_dir'.", code="MISSING_FILEPATH")
+        out_dir = Path(str(raw_dir)).resolve()
+        if allowed_roots:
+            roots = [Path(r).resolve() for r in allowed_roots]
+            if not any(_is_within(out_dir, root) for root in roots):
+                raise SecurityError(f"Bake output directory outside allowed roots: {out_dir}", code="PATH_TRAVERSAL_BLOCKED")
+        raw_types = params.get("bake_types") or ["AO", "NORMAL"]
+        clean_types = [str(t).upper() for t in raw_types if str(t).upper() in ALLOWED_BAKE_TYPES]
+        if not clean_types:
+            raise ValidationError("No valid bake types supplied (AO, NORMAL, ROUGHNESS, DIFFUSE, EMIT, COMBINED).", code="INVALID_BAKE_TYPE")
+        params["output_dir"] = str(out_dir)
+        params["bake_types"] = clean_types
+        params["resolution"] = max(128, min(2048, int(params.get("resolution", 1024))))
+        params["samples"] = max(4, min(256, int(params.get("samples", 32))))
+        params["margin"] = max(1, min(64, int(params.get("margin", 8))))
+        params["wire_material"] = bool(params.get("wire_material", True))
+
+    elif action == "hardops_workflow":
+        wf = str(params.get("operation", "sharpen")).lower()
+        if wf not in ALLOWED_HOPS_OPS:
+            raise ValidationError(f"Unsupported Hard Ops workflow '{wf}'.", code="INVALID_HOPS_OP")
+        params["operation"] = wf
+        params["width"] = max(0.0005, min(0.5, float(params.get("width", 0.02))))
+        params["segments"] = max(1, min(8, int(params.get("segments", 3))))
+        params["prefer_addon"] = bool(params.get("prefer_addon", True))
+
+    elif action == "boxcutter_workflow":
+        wf = str(params.get("operation", "box_cut")).lower()
+        if wf not in ALLOWED_BC_OPS:
+            raise ValidationError(f"Unsupported Boxcutter workflow '{wf}'.", code="INVALID_BC_OP")
+        params["operation"] = wf
+        params["count"] = max(1, min(16, int(params.get("count", 1))))
+        params["segments"] = max(3, min(64, int(params.get("segments", 24))))
+        params["bevel_after"] = bool(params.get("bevel_after", True))
+        params["apply_cut"] = bool(params.get("apply_cut", False))
+        params["prefer_addon"] = bool(params.get("prefer_addon", True))
+
+    elif action == "render_preview":
+        raw_fp = params.get("filepath")
+        if not raw_fp:
+            raise ValidationError("render_preview requires 'filepath'.", code="MISSING_FILEPATH")
+        rp = Path(str(raw_fp)).resolve()
+        if rp.suffix.lower() not in ALLOWED_RENDER_EXTS:
+            raise ValidationError("render_preview filepath must end in .png, .jpg, or .jpeg.", code="INVALID_EXPORT_FORMAT")
+        if allowed_roots:
+            roots = [Path(r).resolve() for r in allowed_roots]
+            if not any(_is_within(rp, root) for root in roots):
+                raise SecurityError(f"Render output outside allowed roots: {rp}", code="PATH_TRAVERSAL_BLOCKED")
+        params["filepath"] = str(rp)
+        params["resolution"] = max(128, min(2048, int(params.get("resolution", 768))))
+        params["samples"] = max(1, min(128, int(params.get("samples", 16))))
+
+    elif action == "undo_step":
+        params["steps"] = max(1, min(10, int(params.get("steps", 1))))
 
     return {"action": action, "params": params, "destructive": spec["destructive"]}
 

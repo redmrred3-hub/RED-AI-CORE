@@ -643,11 +643,13 @@ window.addEventListener("DOMContentLoaded", () => {
     document.getElementById("geoOutputBox").textContent = JSON.stringify(res, null, 2);
   };
 
-  document.getElementById("btnApplyMaterial").onclick = async () => {
+  async function runMaterialAction(useCycles = false) {
     const mesh = document.getElementById("matMeshPath").value || state.activeMeshPath;
     if (!mesh) return showAlert("Specify or generate a mesh first.");
     const outBox = document.getElementById("matResultBox");
-    outBox.textContent = "Generating & packing PBR textures...";
+    const linksBox = document.getElementById("matBakedLinks");
+    outBox.textContent = useCycles ? "Baking textures in Blender Cycles..." : "Baking AO/Curvature & packing PBR textures...";
+    const bakeMeshEl = document.getElementById("matBakeMesh");
     const queued = await api("/api/materials/apply", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -656,15 +658,26 @@ window.addEventListener("DOMContentLoaded", () => {
         prompt: document.getElementById("matPrompt").value,
         preset: document.getElementById("matPreset").value,
         resolution: Number(document.getElementById("matResolution").value),
+        bake_mesh_maps: bakeMeshEl ? bakeMeshEl.checked : true,
+        use_blender_cycles: useCycles,
         async_mode: true,
       }),
     });
     const res = await waitForQueuedTask(queued, (d, s) => {
-      outBox.textContent = `Applying materials: ${Math.round(d.progress || 0)}% (${d.stage}) • ${s}s`;
+      outBox.textContent = `${useCycles ? "Cycles baking" : "Applying materials"}: ${Math.round(d.progress || 0)}% (${d.stage}) • ${s}s`;
     });
     outBox.textContent = JSON.stringify(res, null, 2);
-    setActiveMesh(res.glb_path || res.mesh_path);
-  };
+    if (linksBox && res.texture_maps) {
+      linksBox.innerHTML = Object.entries(res.texture_maps).map(([k, p]) =>
+        `<a class="btn-outline" href="/api/files/download?path=${encodeURIComponent(p)}" target="_blank" style="padding:4px 9px;font-size:0.72rem;">${escapeHtml(k.toUpperCase())} PNG</a>`
+      ).join("");
+    }
+    if (res.glb_path || res.mesh_path) setActiveMesh(res.glb_path || res.mesh_path);
+  }
+
+  document.getElementById("btnApplyMaterial").onclick = () => runMaterialAction(false);
+  const cyclesBtn = document.getElementById("btnBakeCycles");
+  if (cyclesBtn) cyclesBtn.onclick = () => runMaterialAction(true);
 
   const importMeshUpload = async (file) => {
     if (!file) return;
@@ -797,6 +810,17 @@ window.addEventListener("DOMContentLoaded", () => {
     });
     document.getElementById("blenderOutput").textContent = JSON.stringify(res, null, 2);
     showBundleLink(res.bundle_path || (res.execution && res.execution.bundle_path));
+    const prevImg = document.getElementById("blRenderPreview");
+    if (prevImg) {
+      const results = (res.execution && res.execution.results) || [];
+      const renderItem = results.find((r) => r && r.filepath && String(r.filepath).endsWith(".png"));
+      if (renderItem) {
+        prevImg.src = `/api/files/download?path=${encodeURIComponent(renderItem.filepath)}&t=${Date.now()}`;
+        prevImg.classList.remove("hidden");
+      } else {
+        prevImg.classList.add("hidden");
+      }
+    }
   };
 
   refreshHealth();

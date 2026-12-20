@@ -128,6 +128,34 @@ class RedAIViewport {
     return { baseColor, texPixels, texW, texH };
   }
 
+  _mat4Mul(a, b) {
+    const out = new Float32Array(16);
+    for (let c = 0; c < 4; c++) {
+      for (let r = 0; r < 4; r++) {
+        out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+      }
+    }
+    return out;
+  }
+
+  _nodeMatrix(node) {
+    if (node.matrix && node.matrix.length === 16) return new Float32Array(node.matrix);
+    const t = node.translation || [0, 0, 0];
+    const q = node.rotation || [0, 0, 0, 1];
+    const s = node.scale || [1, 1, 1];
+    const [x, y, z, w] = q;
+    const x2 = x + x, y2 = y + y, z2 = z + z;
+    const xx = x * x2, xy = x * y2, xz = x * z2;
+    const yy = y * y2, yz = y * z2, zz = z * z2;
+    const wx = w * x2, wy = w * y2, wz = w * z2;
+    return new Float32Array([
+      (1 - (yy + zz)) * s[0], (xy + wz) * s[0], (xz - wy) * s[0], 0,
+      (xy - wz) * s[1], (1 - (xx + zz)) * s[1], (yz + wx) * s[1], 0,
+      (xz + wy) * s[2], (yz - wx) * s[2], (1 - (xx + yy)) * s[2], 0,
+      t[0], t[1], t[2], 1,
+    ]);
+  }
+
   async _parseGLB(arrayBuffer) {
     const view = new DataView(arrayBuffer);
     if (view.getUint32(0, true) !== 0x46546c67) throw new Error("Not a valid GLB file");
@@ -142,7 +170,6 @@ class RedAIViewport {
       else if (type === 0x004e4942) binChunk = slice;
       offset += 8 + len;
     }
-    const prim = jsonChunk.meshes[0].primitives[0];
     const readAccessor = (accIdx) => {
       const acc = jsonChunk.accessors[accIdx];
       const bv = jsonChunk.bufferViews[acc.bufferView];
@@ -154,17 +181,71 @@ class RedAIViewport {
       if (acc.componentType === 5123) return new Uint16Array(binChunk, byteOffset, count);
       return new Uint8Array(binChunk, byteOffset, count);
     };
-    const positions = readAccessor(prim.attributes.POSITION);
-    const uvs = prim.attributes.TEXCOORD_0 !== undefined ? readAccessor(prim.attributes.TEXCOORD_0) : null;
-    let indices;
-    if (prim.indices !== undefined) {
-      indices = readAccessor(prim.indices);
-    } else {
-      indices = new Uint32Array(positions.length / 3);
-      for (let i = 0; i < indices.length; i++) indices[i] = i;
+
+    const ident = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    const meshInstances = [];
+    const visitNode = (nodeIdx, parentM) => {
+      const node = jsonChunk.nodes && jsonChunk.nodes[nodeIdx];
+      if (!node) return;
+      const worldM = this._mat4Mul(parentM, this._nodeMatrix(node));
+      if (node.mesh !== undefined && jsonChunk.meshes && jsonChunk.meshes[node.mesh]) {
+        meshInstances.push({ mesh: jsonChunk.meshes[node.mesh], matrix: worldM });
+      }
+      if (Array.isArray(node.children)) {
+        for (const ch of node.children) visitNode(ch, worldM);
+      }
+    };
+    const sceneIdx = jsonChunk.scene !== undefined ? jsonChunk.scene : 0;
+    const rootNodes = jsonChunk.scenes && jsonChunk.scenes[sceneIdx] && jsonChunk.scenes[sceneIdx].nodes;
+    if (Array.isArray(rootNodes) && rootNodes.length) {
+      for (const rn of rootNodes) visitNode(rn, ident);
+    } else if (jsonChunk.meshes) {
+      for (const m of jsonChunk.meshes) meshInstances.push({ mesh: m, matrix: ident });
     }
-    const decoded = await this._decodeTextureImage(jsonChunk, binChunk, prim);
-    return { positions, indices, uvs, ...decoded };
+
+    const posList = [];
+    const idxList = [];
+    const uvList = [];
+    let decodedTex = { baseColor: [208, 210, 216], texPixels: null, texW: 0, texH: 0 };
+    let vOffset = 0;
+
+    for (const inst of meshInstances) {
+      const m = inst.matrix;
+      for (const prim of inst.mesh.primitives || []) {
+        if (!prim.attributes || prim.attributes.POSITION === undefined) continue;
+        if (!decodedTex.texPixels) {
+          decodedTex = await this._decodeTextureImage(jsonChunk, binChunk, prim);
+        }
+        const rawPos = readAccessor(prim.attributes.POSITION);
+        const rawUvs = prim.attributes.TEXCOORD_0 !== undefined ? readAccessor(prim.attributes.TEXCOORD_0) : null;
+        const nVerts = rawPos.length / 3;
+        for (let i = 0; i < nVerts; i++) {
+          const x = rawPos[i * 3], y = rawPos[i * 3 + 1], z = rawPos[i * 3 + 2];
+          posList.push(
+            m[0] * x + m[4] * y + m[8] * z + m[12],
+            m[1] * x + m[5] * y + m[9] * z + m[13],
+            m[2] * x + m[6] * y + m[10] * z + m[14]
+          );
+          if (rawUvs) {
+            uvList.push(rawUvs[i * 2], rawUvs[i * 2 + 1]);
+          } else {
+            uvList.push(0, 0);
+          }
+        }
+        if (prim.indices !== undefined) {
+          const rawIdx = readAccessor(prim.indices);
+          for (let j = 0; j < rawIdx.length; j++) idxList.push(rawIdx[j] + vOffset);
+        } else {
+          for (let j = 0; j < nVerts; j++) idxList.push(vOffset + j);
+        }
+        vOffset += nVerts;
+      }
+    }
+
+    const positions = new Float32Array(posList);
+    const indices = new Uint32Array(idxList);
+    const uvs = uvList.length ? new Float32Array(uvList) : null;
+    return { positions, indices, uvs, ...decodedTex };
   }
 
   _fitBounds() {

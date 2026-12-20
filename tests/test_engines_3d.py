@@ -263,3 +263,31 @@ def test_hunyuan_low_vram_cpu_offload_after_inference(isolated_core, tmp_path: P
 
     assert device_moves == ["cuda", "cpu"]
     assert clear_mock.called
+
+
+def test_chamfered_spaceship_and_cpu_geometry_ao_curvature_baking(isolated_core):
+    from engines.text_to_3d.pipeline import build_procedural_mesh
+
+    ship = build_procedural_mesh(prompt="futuristic sleek spaceship starfighter", archetype="vehicle")
+    assert len(ship.faces) > 80
+    assert float(ship.bounds[0][2]) >= -1e-4  # grounded pivot at Z=0
+
+    baked = isolated_core.geometry.bake_vertex_ao_and_curvature(ship)
+    assert len(baked["vertex_ao"]) == len(ship.vertices)
+    assert len(baked["vertex_curvature"]) == len(ship.vertices)
+    assert float(baked["vertex_ao"].min()) >= 0.15 and float(baked["vertex_ao"].max()) <= 1.0
+
+    # End-to-end CPU bake_maps produces baked PBR texture set + valid GLB
+    src_glb = isolated_core.config.path("output_dir") / "ship_src.glb"
+    ship.export(str(src_glb))
+    bake_res = isolated_core.texture.bake_maps(
+        mesh_path=src_glb,
+        resolution=256,
+        preset="titanium_scifi",
+        prompt="red scratched titanium starfighter",
+        use_blender_cycles=False,
+    )
+    assert bake_res["baked_ao_curvature"] is True
+    assert Path(bake_res["glb_path"]).is_file()
+    for map_key in ("albedo", "roughness", "metallic", "normal", "ao", "orm"):
+        assert Path(bake_res["texture_maps"][map_key]).is_file()

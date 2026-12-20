@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional
 
 from engines.texture.pbr_generator import (
     MATERIAL_PRESETS,
+    bake_mesh_uv_guides,
     generate_pbr_texture_maps,
     pack_pbr_glb,
     project_image_to_glb,
@@ -121,6 +122,7 @@ class MaterialTextureEngine:
         resolution: Optional[int] = None,
         prefer_hunyuan_paint: Optional[bool] = None,
         project_image_colors: bool = False,
+        bake_mesh_maps: bool = True,
     ) -> Dict[str, Any]:
         src = Path(mesh_path)
         geom = self.core.geometry
@@ -165,7 +167,23 @@ class MaterialTextureEngine:
         chosen_preset = resolve_preset_name(prompt=prompt, explicit_preset=preset)
         tex_res = int(resolution or self.core.config.get("materials.default_texture_resolution", 512))
         tex_dir = out_glb.parent / f"{out_glb.stem}_textures"
-        generated_maps = generate_pbr_texture_maps(chosen_preset, tex_dir, resolution=tex_res, prompt=prompt)
+        baked_guides = None
+        if bake_mesh_maps:
+            try:
+                baked = geom.bake_vertex_ao_and_curvature(mesh)
+                baked_guides = bake_mesh_uv_guides(
+                    mesh, baked["vertex_ao"], baked["vertex_curvature"], resolution=tex_res
+                )
+            except Exception as exc:
+                log.debug("CPU mesh AO/curvature bake skipped: %s", exc)
+
+        generated_maps = generate_pbr_texture_maps(
+            chosen_preset,
+            tex_dir,
+            resolution=tex_res,
+            prompt=prompt,
+            baked_guides=baked_guides,
+        )
 
         final_glb = pack_pbr_glb(
             mesh=mesh,
@@ -175,11 +193,12 @@ class MaterialTextureEngine:
         )
 
         self.core.understanding.context.active_mesh_path = str(final_glb)
-        self.core.logs.record_event("texture", "apply_material", "ok", {"preset": chosen_preset, "output": str(final_glb)})
+        self.core.logs.record_event("texture", "apply_material", "ok", {"preset": chosen_preset, "baked": baked_guides is not None, "output": str(final_glb)})
 
         return {
             "engine": "RED_AI_PBR_Engine",
             "paint_used": False,
+            "baked_ao_curvature": baked_guides is not None,
             "paint_status": paint_status,
             "preset": chosen_preset,
             "texture_maps": generated_maps["maps"],
@@ -188,3 +207,49 @@ class MaterialTextureEngine:
             "glb_path": str(final_glb),
             "size_bytes": final_glb.stat().st_size,
         }
+
+    def bake_maps(
+        self,
+        mesh_path: Path | str,
+        resolution: int = 1024,
+        preset: Optional[str] = None,
+        prompt: str = "",
+        use_blender_cycles: bool = False,
+        bake_types: Optional[list[str]] = None,
+    ) -> Dict[str, Any]:
+        """Bake geometric AO, Curvature, Normal, and ORM maps on CPU or via live Blender Cycles."""
+        src = Path(mesh_path)
+        if use_blender_cycles and self.core.blender_controller.client.ping(connect_timeout=1.0) is not None:
+            bake_dir = self.core.config.path("exports_dir") / "Baked" / src.stem
+            bake_dir.mkdir(parents=True, exist_ok=True)
+            ops = [
+                {"action": "import_asset", "params": {"filepath": str(src)}},
+                {"action": "unwrap_uvs", "params": {"mode": "smart_project"}},
+                {
+                    "action": "bake_textures",
+                    "params": {
+                        "output_dir": str(bake_dir),
+                        "bake_types": bake_types or ["AO", "NORMAL", "ROUGHNESS", "COMBINED"],
+                        "resolution": max(256, min(2048, int(resolution))),
+                        "samples": 32,
+                        "margin": 8,
+                    },
+                },
+            ]
+            exec_res = self.core.blender_controller.execute_batch(ops)
+            return {
+                "engine": "Blender_Cycles_Baker",
+                "output_dir": str(bake_dir),
+                "execution": exec_res,
+            }
+
+        res = self.apply_material(
+            mesh_path=src,
+            prompt=prompt,
+            preset=preset,
+            resolution=resolution,
+            prefer_hunyuan_paint=False,
+            bake_mesh_maps=True,
+        )
+        res["engine"] = "RED_AI_CPU_Geometry_Baker"
+        return res

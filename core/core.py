@@ -238,16 +238,27 @@ class RedAICore:
                 preset=params.get("material_preset"),
                 image_path=resolved_image,
                 resolution=params.get("texture_resolution"),
+                bake_mesh_maps=True,
             )
             result["texture"] = tex
             current_mesh = tex.get("glb_path") or tex.get("mesh_path")
         elif task_type == "blender_operation":
-            ops = self.blender_intelligence.translate(prompt=prompt, asset_path=resolved_mesh, confirm_destructive=confirm_destructive)
+            task_plan = self.blender_intelligence.plan(
+                prompt=prompt,
+                asset_path=resolved_mesh,
+                confirm_destructive=confirm_destructive,
+            )
+            ops = self.blender_intelligence._task_plan_to_response(prompt, task_plan)
             result["blender_plan"] = ops
-            if execute_blender:
-                result["blender_execution"] = self.blender_controller.execute_batch(
-                    ops["operations"],
+            if task_plan.needs_clarification:
+                result["clarification_required"] = True
+                result["clarification_question"] = task_plan.clarification_question
+            elif execute_blender:
+                result["blender_execution"] = self.blender_controller.execute_plan(
+                    task_plan,
+                    context=self.blender_intelligence.context,
                     confirm_destructive=confirm_destructive,
+                    local_mesh_path=resolved_mesh,
                 )
         elif task_type == "unreal_export" and resolved_mesh:
             result["unreal_export"] = self.unreal_exporter.prepare_asset(
@@ -261,7 +272,7 @@ class RedAICore:
         else:
             result["note"] = "Analyzed request; provide a prompt description, upload an image, or generate a base mesh first."
 
-        # Chain secondary stages requested in compound instructions (e.g. create -> apply material -> export Unreal)
+        # Chain secondary stages requested in compound instructions (e.g. create -> apply/bake material -> rig/animate -> export Unreal)
         for sec in secondary:
             if not current_mesh or not Path(str(current_mesh)).is_file():
                 break
@@ -279,9 +290,26 @@ class RedAICore:
                     prompt=prompt,
                     preset=params.get("material_preset"),
                     resolution=params.get("texture_resolution"),
+                    bake_mesh_maps=True,
                 )
                 result["texture"] = tex
                 current_mesh = tex.get("glb_path") or tex.get("mesh_path")
+            elif sec == "blender_operation" and "blender_plan" not in result:
+                bl_prompt = f"Open Blender and import this model, {prompt}"
+                bl_plan_obj = self.blender_intelligence.plan(
+                    prompt=bl_prompt,
+                    asset_path=current_mesh,
+                    confirm_destructive=confirm_destructive,
+                )
+                bl_ops = self.blender_intelligence._task_plan_to_response(bl_prompt, bl_plan_obj)
+                result["blender_plan"] = bl_ops
+                if execute_blender and not bl_plan_obj.needs_clarification:
+                    result["blender_execution"] = self.blender_controller.execute_plan(
+                        bl_plan_obj,
+                        context=self.blender_intelligence.context,
+                        confirm_destructive=confirm_destructive,
+                        local_mesh_path=current_mesh,
+                    )
             elif sec == "unreal_export" and "unreal_export" not in result:
                 ue = self.unreal_exporter.prepare_asset(
                     mesh_path=current_mesh,

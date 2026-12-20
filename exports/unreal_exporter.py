@@ -84,19 +84,44 @@ class UnrealExporter:
         glb_path = meshes_dir / f"{ue_name}.glb"
         obj_path = meshes_dir / f"{ue_name}.obj"
 
+        import shutil
+
+        # Detect animations / skins in GLB for UE 5.8 Skeletal vs Static Mesh guidance
+        has_animation = False
+        has_skin = False
+        anim_count = 0
+        if src.suffix.lower() in {".glb", ".gltf"}:
+            try:
+                import pygltflib
+                g_probe = pygltflib.GLTF2().load(str(src))
+                anim_count = len(g_probe.animations or [])
+                has_animation = anim_count > 0
+                has_skin = len(g_probe.skins or []) > 0
+            except Exception:
+                pass
+
+        # Copy any generated/baked textures cleanly into Materials/ for UE 5.8 bundle completeness
+        copied_textures: Dict[str, str] = {}
         if apply_pbr_if_untextured:
             tex_res = self.core.texture.apply_material(
                 mesh_path=src,
                 output_path=glb_path,
                 prefer_hunyuan_paint=False,
+                bake_mesh_maps=True,
             )
+            for tkey, tpath in (tex_res.get("texture_maps") or {}).items():
+                tp = Path(str(tpath))
+                if tp.is_file():
+                    dest_tex = materials_dir / f"{self.normalize_asset_name(ue_name + '_' + tkey, 'texture')}{tp.suffix}"
+                    shutil.copy2(tp, dest_tex)
+                    copied_textures[tkey] = str(dest_tex)
             material_info = {
                 "material_name": self.normalize_asset_name(tex_res["preset"], "material"),
                 "preset": tex_res["preset"],
-                "textures": tex_res["texture_maps"],
+                "baked_ao_curvature": bool(tex_res.get("baked_ao_curvature", False)),
+                "textures": copied_textures or tex_res["texture_maps"],
             }
             if scale_to_centimeters:
-                # Re-export scaled GLB/OBJ cleanly if cm scaling was requested
                 geom.export_mesh(export_mesh_obj, glb_path, fmt="glb")
         else:
             geom.export_mesh(export_mesh_obj, glb_path, fmt="glb")
@@ -106,7 +131,7 @@ class UnrealExporter:
 
         # Attempt real FBX export via Blender 5.1 if connected or installed
         fbx_path = meshes_dir / f"{ue_name}.fbx"
-        fbx_status: Dict[str, Any] = {"exported": False, "path": None, "reason": None}
+        fbx_status: Dict[str, Any] = {"exported": False, "path": None, "reason": None, "animations_included": has_animation}
         blender_ctrl = self.core.blender_controller
         if blender_ctrl.client.ping(connect_timeout=1.0) is not None:
             try:
@@ -118,7 +143,7 @@ class UnrealExporter:
                     ]
                 )
                 if fbx_path.is_file() and fbx_path.stat().st_size > 0:
-                    fbx_status = {"exported": True, "path": str(fbx_path), "reason": "Exported via Blender 5.1 FBX bridge"}
+                    fbx_status = {"exported": True, "path": str(fbx_path), "reason": "Exported via Blender 5.1 FBX bridge (with animation support)", "animations_included": has_animation}
             except Exception as exc:
                 fbx_status["reason"] = f"Blender FBX export failed: {exc}"
         else:
@@ -132,6 +157,8 @@ class UnrealExporter:
             "live_unreal_connection": False,
             "live_control_note": "Offline Unreal Engine 5.8 asset validation & export bundle (no live UE Editor RPC).",
             "asset_name": ue_name,
+            "recommended_ue_class": "SkeletalMesh + AnimSequence" if (has_skin or has_animation) else "StaticMesh",
+            "animation_summary": {"has_animation": has_animation, "animation_tracks": anim_count, "has_skin": has_skin},
             "created_at": datetime.now(timezone.utc).isoformat(),
             "source_mesh": str(src),
             "export_root": str(export_root),
@@ -151,7 +178,8 @@ class UnrealExporter:
             "warnings": warnings,
             "import_checklist": [
                 f"Import {glb_path.name} (or .fbx via Blender) into Content/{ue_name}/.",
-                "Enable Import Materials & Textures for GLB/Interchange.",
+                "Enable Import Materials & Textures (ORM/Normal/Albedo included in Materials/).",
+                "Enable Import Animations / Skeletal Mesh in UE 5.8 FBX/Interchange if animated." if (has_animation or has_skin) else "Use Static Mesh Interchange pipeline in UE 5.8.",
                 "Keep Import Uniform Scale = 100.0 unless exported with scale_to_centimeters=True.",
                 "Verify Nanite or LOD0 settings in UE 5.8 Static Mesh Editor.",
             ],

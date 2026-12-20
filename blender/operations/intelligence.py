@@ -1,21 +1,368 @@
-"""Stage 8: Natural-language Blender 5.1 Intelligence and Action Planner."""
+"""Stage 8->9 Blender Intelligence orchestrator, optional LLM planner bridge, and bundle exporter."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
+import urllib.error
+import urllib.request
 
-from blender.validation.schema import validate_blender_operation
-from engines.texture.pbr_generator import MATERIAL_PRESETS, resolve_preset_name
-from intelligence.extractor import extract_parameters
+from blender.operations.nlu import IntentUnderstandingEngine, ParsedIntent
+from blender.operations.planner import (
+    ClarificationEngine,
+    ConversationContextManager,
+    DependencyResolver,
+    ExecutionFeedbackEngine,
+    PlanStep,
+    SceneUnderstandingEngine,
+    SelfCorrectionEngine,
+    TaskPlan,
+    TaskPlanningEngine,
+)
+from blender.validation.schema import ACTION_SPECS, validate_blender_operation
+from core.exceptions import SecurityError, ValidationError
+
+
+_JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(\{.*\})\s*```", re.DOTALL | re.IGNORECASE)
+
+
+def _extract_json_object(raw_text: str) -> Dict[str, Any]:
+    """Extract and parse the first valid JSON object from raw model text."""
+    text = (raw_text or "").strip()
+    if not text:
+        raise ValueError("Empty response from LLM provider.")
+
+    fence = _JSON_BLOCK_RE.search(text)
+    if fence:
+        text = fence.group(1).strip()
+
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end <= start:
+        raise ValueError("Response does not contain a JSON object.")
+    candidate = text[start : end + 1]
+    parsed = json.loads(candidate)
+    if not isinstance(parsed, dict):
+        raise ValueError("Top-level JSON payload must be an object.")
+    return parsed
+
+
+class LLMBridgeProvider:
+    """Provider-independent structured JSON planner with strict schema validation and safe fallback."""
+
+    def __init__(
+        self,
+        core: Any,
+        *,
+        provider: Optional[str] = None,
+        model: Optional[str] = None,
+        endpoint: Optional[str] = None,
+        api_key: Optional[str] = None,
+        timeout_sec: float = 15.0,
+        transport: Optional[Callable[[str, Dict[str, Any], Dict[str, str], float], str]] = None,
+    ):
+        self.core = core
+        cfg = core.config.get("llm", {}) if hasattr(core, "config") else {}
+        if not isinstance(cfg, dict):
+            cfg = {}
+        self.provider = (
+            provider
+            or os.environ.get("RED_AI_LLM_PROVIDER")
+            or str(cfg.get("provider", "auto"))
+        ).strip().lower()
+        self.model = (
+            model
+            or os.environ.get("RED_AI_LLM_MODEL")
+            or str(cfg.get("model", ""))
+        ).strip()
+        self.endpoint = (
+            endpoint
+            or os.environ.get("RED_AI_LLM_ENDPOINT")
+            or str(cfg.get("endpoint", ""))
+        ).strip()
+        self.api_key = (
+            api_key
+            or os.environ.get("RED_AI_LLM_API_KEY")
+            or os.environ.get("OPENAI_API_KEY")
+            or str(cfg.get("api_key", ""))
+        ).strip()
+        self.enabled = bool(cfg.get("enabled", False)) or self.provider in {"ollama", "openai_compatible", "openai"}
+        self.timeout_sec = float(cfg.get("timeout_sec", timeout_sec))
+        self.transport = transport
+
+    def is_configured(self) -> bool:
+        if self.provider in {"disabled", "off", "none"}:
+            return False
+        if self.transport is not None:
+            return True
+        if self.provider in {"ollama", "openai_compatible", "openai"} and bool(self.model or self.endpoint or self.api_key):
+            return True
+        return bool(self.enabled and (self.model or self.endpoint))
+
+    def _resolve_endpoint_and_payload(self, prompt: str, scene: SceneUnderstandingEngine, context: ConversationContextManager) -> tuple[str, Dict[str, Any], Dict[str, str]]:
+        system_msg = (
+            "You are RED AI Stage-9 Blender 5.1 Planner. Output ONLY raw JSON matching this schema:\n"
+            "{\n"
+            '  "user_intent": "<intent>",\n'
+            '  "target_objects": ["<object_name>"],\n'
+            '  "operations": [{"action": "<allowed_action>", "params": {...}, "effect": "<short_desc>"}],\n'
+            '  "constraints": {},\n'
+            '  "exclusions": [],\n'
+            '  "needs_clarification": false,\n'
+            '  "clarification_question": null\n'
+            "}\n"
+            f"Allowed actions ONLY: {', '.join(sorted(ACTION_SPECS.keys()))}.\n"
+            "NEVER emit Python code, eval, shell commands, or arbitrary paths."
+        )
+        user_msg = json.dumps(
+            {
+                "prompt": prompt,
+                "scene": scene.to_summary(),
+                "context": {
+                    "target_object": context.target_object,
+                    "created_objects": context.created_objects[-10:],
+                    "last_material": context.last_material,
+                    "constraints": context.constraints,
+                },
+            },
+            ensure_ascii=False,
+        )
+        headers: Dict[str, str] = {"Content-Type": "application/json"}
+        if self.provider == "ollama":
+            url = self.endpoint or os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/") + "/api/chat"
+            payload = {
+                "model": self.model or "llama3.1",
+                "stream": False,
+                "format": "json",
+                "messages": [
+                    {"role": "system", "content": system_msg},
+                    {"role": "user", "content": user_msg},
+                ],
+            }
+            return url, payload, headers
+
+        url = self.endpoint or "https://api.openai.com/v1/chat/completions"
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        payload = {
+            "model": self.model or "gpt-4o-mini",
+            "temperature": 0.1,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system_msg},
+                {"role": "user", "content": user_msg},
+            ],
+        }
+        return url, payload, headers
+
+    def _call_provider(self, url: str, payload: Dict[str, Any], headers: Dict[str, str]) -> str:
+        if self.transport is not None:
+            return self.transport(url, payload, headers, self.timeout_sec)
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        # Support Ollama (/api/chat) and OpenAI-compatible (/v1/chat/completions)
+        if isinstance(body, dict):
+            msg = body.get("message")
+            if isinstance(msg, dict) and "content" in msg:
+                return str(msg["content"])
+            choices = body.get("choices")
+            if isinstance(choices, list) and choices:
+                first = choices[0] or {}
+                c_msg = first.get("message") or {}
+                if isinstance(c_msg, dict) and "content" in c_msg:
+                    return str(c_msg["content"])
+            if "content" in body:
+                return str(body["content"])
+        return json.dumps(body)
+
+    def try_plan(
+        self,
+        prompt: str,
+        scene: SceneUnderstandingEngine,
+        context: ConversationContextManager,
+        parsed: ParsedIntent,
+        *,
+        allowed_roots: List[Path],
+        confirm_destructive: bool = False,
+    ) -> Optional[TaskPlan]:
+        """Attempt structured JSON planning through the configured LLM; return None cleanly on failure."""
+        if not self.is_configured():
+            return None
+        try:
+            url, payload, headers = self._resolve_endpoint_and_payload(prompt, scene, context)
+            raw_reply = self._call_provider(url, payload, headers)
+            data = _extract_json_object(raw_reply)
+        except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError, OSError):
+            return None
+
+        if bool(data.get("needs_clarification")) and data.get("clarification_question"):
+            return TaskPlan(
+                user_intent=str(data.get("user_intent", parsed.primary_intent)),
+                target_objects=[],
+                steps=[],
+                dependencies={},
+                constraints=dict(parsed.constraints),
+                exclusions=sorted(parsed.exclusions),
+                risks=[],
+                validation_requirements=["llm_schema_check"],
+                expected_results=[],
+                needs_clarification=True,
+                clarification_question=str(data["clarification_question"]),
+                clarification_reason="llm_clarification",
+            )
+
+        raw_ops = data.get("operations")
+        if not isinstance(raw_ops, list) or not raw_ops:
+            return None
+
+        merged_exclusions = set(parsed.exclusions)
+        for ex in data.get("exclusions") or []:
+            if isinstance(ex, str) and ex.strip():
+                merged_exclusions.add(ex.strip().lower())
+
+        validated_raw: List[Dict[str, Any]] = []
+        blocked_destructive: List[Dict[str, Any]] = []
+        req_conf = False
+        try:
+            for item in raw_ops:
+                if not isinstance(item, dict) or not item.get("action"):
+                    return None
+                action = str(item["action"]).strip()
+                params = dict(item.get("params") or {})
+                if action in {"delete_object", "clear_scene"} and not confirm_destructive:
+                    req_conf = True
+                    blocked_destructive.append({"action": action, "params": params})
+                    continue
+                v = validate_blender_operation(
+                    {"action": action, "params": params},
+                    allowed_roots=allowed_roots,
+                    confirm_destructive=confirm_destructive,
+                )
+                validated_raw.append(
+                    {
+                        "action": v["action"],
+                        "params": v["params"],
+                        "effect": str(item.get("effect") or f"Execute {v['action']}"),
+                    }
+                )
+        except (ValidationError, SecurityError, ValueError, TypeError):
+            # Reject unvalidated / unsafe / hallucinated LLM ops cleanly and fall back
+            return None
+
+        ordered = DependencyResolver.resolve(validated_raw, exclusions=merged_exclusions)
+        if not ordered and not req_conf:
+            return None
+        deps = {s.step_id: list(s.depends_on) for s in ordered}
+        targets = [str(t) for t in (data.get("target_objects") or []) if isinstance(t, str) and t.strip()]
+        return TaskPlan(
+            user_intent=str(data.get("user_intent") or parsed.primary_intent),
+            target_objects=targets,
+            steps=ordered,
+            dependencies=deps,
+            constraints={**parsed.constraints, **(data.get("constraints") if isinstance(data.get("constraints"), dict) else {})},
+            exclusions=sorted(merged_exclusions),
+            risks=[f"Deletes object without undo guarantee ({op['action']})" for op in blocked_destructive],
+            validation_requirements=["allowlist_check", "path_containment", "numeric_bounds", "dependency_order"],
+            expected_results=[s.expected_effect for s in ordered if s.expected_effect],
+            requires_confirmation=req_conf and not confirm_destructive,
+            pending_destructive_operations=blocked_destructive,
+        )
 
 
 class BlenderIntelligence:
-    """Translates natural-language Blender requests into validated allowlisted operations."""
+    """Stage 9 autonomous natural-language Blender 5.1 planner, scene analyzer, and execution feedback coordinator."""
 
     def __init__(self, core: Any):
         self.core = core
+        self.nlu = IntentUnderstandingEngine()
+        self.context = ConversationContextManager()
+        self.scene_engine = SceneUnderstandingEngine()
+        self.task_planner = TaskPlanningEngine(core)
+        self.llm_provider = LLMBridgeProvider(core)
+        self.last_provider_used: str = "deterministic_nlu"
+
+    def update_scene_snapshot(self, payload: Dict[str, Any]) -> SceneUnderstandingEngine:
+        """Ingest a Blender `inspect_scene` payload into live scene understanding and memory."""
+        self.scene_engine = SceneUnderstandingEngine.from_inspect_payload(payload)
+        self.context.sync_from_scene(self.scene_engine)
+        return self.scene_engine
+
+    def refresh_scene(self, probe_live_bridge: bool = True) -> SceneUnderstandingEngine:
+        """Query the live Blender bridge if reachable; otherwise use cached session scene memory."""
+        if probe_live_bridge and hasattr(self.core, "blender_controller"):
+            ctrl = self.core.blender_controller
+            try:
+                if ctrl.client.ping(connect_timeout=0.2) is not None:
+                    payload = ctrl.inspect_scene()
+                    return self.update_scene_snapshot(payload)
+            except Exception:
+                pass
+        if self.scene_engine.source == "live" and self.scene_engine.objects:
+            self.scene_engine.source = "context"
+        return self.scene_engine
+
+    def plan(
+        self,
+        prompt: str,
+        asset_path: Optional[Path | str] = None,
+        target_object: Optional[str] = None,
+        confirm_destructive: bool = False,
+        scene_payload: Optional[Dict[str, Any]] = None,
+        probe_live_bridge: bool = True,
+        use_llm: bool = True,
+    ) -> TaskPlan:
+        """Analyze prompt + scene + conversation memory into a validated Stage-9 TaskPlan."""
+        if scene_payload is not None:
+            scene = self.update_scene_snapshot(scene_payload)
+        else:
+            scene = self.refresh_scene(probe_live_bridge=probe_live_bridge)
+
+        parsed = self.nlu.parse(prompt or "")
+
+        allowed_roots = [
+            self.core.config.path("workspace"),
+            self.core.config.path("exports_dir"),
+            self.core.config.path("output_dir"),
+        ]
+
+        llm_plan: Optional[TaskPlan] = None
+        if use_llm and self.llm_provider.is_configured():
+            llm_plan = self.llm_provider.try_plan(
+                prompt or "",
+                scene,
+                self.context,
+                parsed,
+                allowed_roots=allowed_roots,
+                confirm_destructive=confirm_destructive,
+            )
+
+        if llm_plan is not None:
+            task_plan = llm_plan
+            self.last_provider_used = f"llm:{self.llm_provider.provider}"
+        else:
+            task_plan = self.task_planner.build_plan(
+                parsed,
+                scene,
+                self.context,
+                asset_path=asset_path,
+                target_object=target_object,
+                confirm_destructive=confirm_destructive,
+            )
+            self.last_provider_used = "deterministic_nlu"
+
+        self.context.last_plan = task_plan.to_dict()
+        return task_plan
 
     def translate(
         self,
@@ -23,162 +370,94 @@ class BlenderIntelligence:
         asset_path: Optional[Path | str] = None,
         target_object: Optional[str] = None,
         confirm_destructive: bool = False,
+        scene_payload: Optional[Dict[str, Any]] = None,
+        probe_live_bridge: bool = True,
+        use_llm: bool = True,
     ) -> Dict[str, Any]:
-        text = (prompt or "").strip()
-        lower = text.lower()
-        params = extract_parameters(text)
-        operations: List[Dict[str, Any]] = []
-        requires_confirmation = False
-
-        active_asset = str(asset_path or self.core.understanding.context.active_mesh_path or "").strip() or None
-        obj_name = target_object or self.core.understanding.context.active_blender_object
-
-        if active_asset and any(k in lower for k in ("open blender", "import", "modify this object", "this object", "this model", "prepare this asset")):
-            if Path(active_asset).is_file():
-                operations.append({"action": "import_asset", "params": {"filepath": active_asset}})
-
-        # Destructive phrases
-        if any(k in lower for k in ("clear scene", "delete everything", "reset scene", "wipe scene")):
-            operations.append({"action": "clear_scene", "params": {}})
-            requires_confirmation = True
-        elif any(k in lower for k in ("delete ", "remove object", "delete object")):
-            operations.append({"action": "delete_object", "params": {"object_name": obj_name or "Cube"}})
-            requires_confirmation = True
-
-        # Creation instructions
-        if "wooden table" in lower or ("table" in lower and any(w in lower for w in ("wood", "wooden", "make", "create", "build"))):
-            dims = params.get("dimensions") or {"width_m": 1.8, "depth_m": 0.95, "height_m": 0.76}
-            operations.append({"action": "build_wooden_table", "params": {"name": "Wooden_Table", **dims}})
-            operations.append(
-                {
-                    "action": "create_pbr_material",
-                    "params": {
-                        "name": "M_Oak_Wood",
-                        "base_color": [0.42, 0.24, 0.12, 1.0],
-                        "roughness": 0.58,
-                        "metallic": 0.0,
-                    },
-                }
-            )
-            operations.append({"action": "assign_material", "params": {"object_name": "Wooden_Table", "material_name": "M_Oak_Wood"}})
-            operations.append({"action": "unwrap_uvs", "params": {"object_name": "Wooden_Table", "mode": "smart_project"}})
-            obj_name = "Wooden_Table"
-        elif any(p in lower for p in ("barrel", "crate", "pillar", "pedestal", "archway")):
-            prop_type = next(p for p in ("barrel", "crate", "pillar", "pedestal", "archway") if p in lower)
-            prop_name = f"RED_AI_{prop_type.capitalize()}"
-            operations.append({"action": "build_procedural_prop", "params": {"prop_type": prop_type, "name": prop_name, "scale": 1.0}})
-            operations.append({"action": "unwrap_uvs", "params": {"object_name": prop_name, "mode": "smart_project"}})
-            obj_name = prop_name
-        else:
-            for prim in ("cube", "sphere", "cylinder", "cone", "plane", "torus", "monkey"):
-                if re.search(rf"\b{prim}\b", lower):
-                    operations.append(
-                        {
-                            "action": "create_primitive",
-                            "params": {"primitive": prim, "name": f"RED_AI_{prim.capitalize()}", "size": 2.0, "location": [0.0, 0.0, 1.0]},
-                        }
-                    )
-                    obj_name = f"RED_AI_{prim.capitalize()}"
-                    break
-
-        # Transform commands (scale / rotate)
-        scale_match = re.search(r"\bscale\s+(?:by\s+)?(\d+(?:\.\d+)?)\s*x?\b", lower)
-        rot_match = re.search(r"\brotate\s+(?:by\s+)?(-?\d+(?:\.\d+)?)\s*(?:deg|degrees)?\b", lower)
-        if scale_match or rot_match:
-            t_params: Dict[str, Any] = {"object_name": obj_name}
-            if scale_match:
-                s_val = max(0.05, min(100.0, float(scale_match.group(1))))
-                t_params["scale"] = [s_val, s_val, s_val]
-            if rot_match:
-                t_params["rotation_deg"] = [0.0, 0.0, float(rot_match.group(1))]
-            operations.append({"action": "transform_object", "params": t_params})
-
-        # Organize scene / collections
-        if any(k in lower for k in ("organize", "collection", "apply transform")):
-            operations.append({"action": "organize_scene", "params": {"collection": "RED_AI_Assets"}})
-
-        # Camera & Lighting
-        if "camera" in lower:
-            operations.append(
-                {
-                    "action": "setup_camera",
-                    "params": {"name": "RED_AI_Camera", "location": [4.5, -4.5, 3.0], "look_at": [0.0, 0.0, 0.8], "lens_mm": 50.0},
-                }
-            )
-        if "lighting" in lower or "light" in lower:
-            rig = "cyber_neon" if any(k in lower for k in ("neon", "cyber", "futuristic")) else ("sun_sky" if "sun" in lower else "studio_3point")
-            operations.append({"action": "setup_lighting", "params": {"rig": rig, "energy": 1200.0}})
-
-        # Geometry operations
-        if any(k in lower for k in ("subdivide", "more detailed", "add detail")):
-            operations.append({"action": "modify_geometry", "params": {"object_name": obj_name, "operation": "subdivide", "levels": 2}})
-        if "bevel" in lower:
-            operations.append({"action": "modify_geometry", "params": {"object_name": obj_name, "operation": "bevel", "width": 0.02, "segments": 3}})
-        if any(k in lower for k in ("optimize", "optimise", "decimate", "low poly", "reduce")):
-            operations.append({"action": "modify_geometry", "params": {"object_name": obj_name, "operation": "decimate", "ratio": 0.5}})
-        if "smooth" in lower:
-            operations.append({"action": "modify_geometry", "params": {"object_name": obj_name, "operation": "shade_smooth"}})
-        if "remesh" in lower:
-            operations.append({"action": "modify_geometry", "params": {"object_name": obj_name, "operation": "remesh", "voxel_size": 0.03}})
-
-        # UV unwrap
-        if "unwrap" in lower or re.search(r"\buvs?\b", lower):
-            operations.append({"action": "unwrap_uvs", "params": {"object_name": obj_name, "mode": "smart_project", "angle_limit_deg": 66.0}})
-
-        # Material application (when not already generated as wooden table)
-        if ("material" in lower or "texture" in lower or "paint" in lower) and "wooden table" not in lower:
-            preset_name = resolve_preset_name(prompt=text)
-            preset = MATERIAL_PRESETS[preset_name]
-            rgb = [round(c / 255.0, 3) for c in preset.base_rgb] + [1.0]
-            mat_name = f"M_{preset_name}"
-            operations.append(
-                {
-                    "action": "create_pbr_material",
-                    "params": {
-                        "name": mat_name,
-                        "base_color": rgb,
-                        "roughness": preset.roughness_base,
-                        "metallic": preset.metallic_base,
-                    },
-                }
-            )
-            operations.append({"action": "assign_material", "params": {"object_name": obj_name, "material_name": mat_name}})
-
-        # Unreal Engine preparation & export
-        if "unreal" in lower or "ue5" in lower or "export" in lower:
-            export_dir = self.core.config.path("exports_dir") / "Blender"
-            export_dir.mkdir(parents=True, exist_ok=True)
-            safe_name = f"SM_{self.core.files.sanitize_filename(params['asset_name'], fallback='Asset')}"
-            fmt = "fbx" if ("unreal" in lower or "fbx" in lower) else "glb"
-            operations.append({"action": "prepare_unreal_export", "params": {"object_name": obj_name, "asset_name": safe_name}})
-            operations.append({"action": "export_asset", "params": {"filepath": str(export_dir / f"{safe_name}.{fmt}"), "format": fmt}})
-
-        if not operations:
-            operations.append({"action": "inspect_scene", "params": {}})
-
-        # Validate every generated operation unless destructive confirmation is explicitly deferred
-        allowed_roots = [self.core.config.path("workspace"), self.core.config.path("exports_dir"), self.core.config.path("output_dir")]
-        validated_ops: List[Dict[str, Any]] = []
-        blocked_destructive: List[Dict[str, Any]] = []
-        for op in operations:
-            if op["action"] in {"delete_object", "clear_scene"} and not confirm_destructive:
-                blocked_destructive.append(op)
-                continue
-            validated_ops.append(validate_blender_operation(op, allowed_roots=allowed_roots, confirm_destructive=confirm_destructive))
-
+        """Translate a natural-language prompt into structured Stage-9 operations (Stage-8 compatible)."""
+        task_plan = self.plan(
+            prompt=prompt,
+            asset_path=asset_path,
+            target_object=target_object,
+            confirm_destructive=confirm_destructive,
+            scene_payload=scene_payload,
+            probe_live_bridge=probe_live_bridge,
+            use_llm=use_llm,
+        )
+        plan_dict = task_plan.to_dict()
         return {
-            "prompt": text,
-            "target_blender_version": str(self.core.config.get("blender.target_version", "5.1")),
-            "operations": validated_ops,
-            "requires_confirmation": requires_confirmation and not confirm_destructive,
-            "pending_destructive_operations": blocked_destructive,
+            "prompt": prompt,
+            "target_blender_version": self.core.config.get("blender.target_version", "5.1"),
+            "operations": task_plan.operations,
+            "requires_confirmation": task_plan.requires_confirmation,
+            "pending_destructive_operations": task_plan.pending_destructive_operations,
+            # Stage-9 fields
+            "user_intent": task_plan.user_intent,
+            "target_objects": task_plan.target_objects,
+            "steps": plan_dict["steps"],
+            "execution_order": plan_dict["execution_order"],
+            "dependencies": task_plan.dependencies,
+            "constraints": task_plan.constraints,
+            "exclusions": task_plan.exclusions,
+            "risks": task_plan.risks,
+            "validation_requirements": task_plan.validation_requirements,
+            "expected_results": task_plan.expected_results,
+            "needs_clarification": task_plan.needs_clarification,
+            "clarification_question": task_plan.clarification_question,
+            "clarification_reason": task_plan.clarification_reason,
+            "scene_summary": self.scene_engine.to_summary(),
+            "planner_provider": self.last_provider_used,
+            "task_plan": plan_dict,
+        }
+
+    def execute_command(
+        self,
+        prompt: str,
+        asset_path: Optional[Path | str] = None,
+        target_object: Optional[str] = None,
+        confirm_destructive: bool = False,
+        scene_payload: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Plan and execute a Blender command end-to-end with post-step verification and bounded self-correction."""
+        task_plan = self.plan(
+            prompt=prompt,
+            asset_path=asset_path,
+            target_object=target_object,
+            confirm_destructive=confirm_destructive,
+            scene_payload=scene_payload,
+            probe_live_bridge=True,
+        )
+        exec_res = ExecutionFeedbackEngine.execute(
+            task_plan,
+            self.core.blender_controller,
+            self.context,
+            confirm_destructive=confirm_destructive,
+            local_mesh_path=asset_path,
+        )
+        return {
+            "plan": self._task_plan_to_response(prompt, task_plan),
+            "execution": exec_res,
+        }
+
+    def _task_plan_to_response(self, prompt: str, task_plan: TaskPlan) -> Dict[str, Any]:
+        plan_dict = task_plan.to_dict()
+        return {
+            "prompt": prompt,
+            "target_blender_version": self.core.config.get("blender.target_version", "5.1"),
+            "operations": task_plan.operations,
+            "requires_confirmation": task_plan.requires_confirmation,
+            "pending_destructive_operations": task_plan.pending_destructive_operations,
+            **plan_dict,
+            "scene_summary": self.scene_engine.to_summary(),
+            "planner_provider": self.last_provider_used,
+            "task_plan": plan_dict,
         }
 
     def save_instruction_bundle(self, plan: Dict[str, Any], filename: str = "blender_ops_bundle.json") -> Path:
-        """Save validated instructions to exports/ so Kaggle assets can be executed in local Blender 5.1.1."""
-        out_dir = self.core.config.path("exports_dir")
-        out_dir.mkdir(parents=True, exist_ok=True)
-        bundle_path = out_dir / self.core.files.sanitize_filename(Path(filename).stem, fallback="blender_ops")
-        bundle_path = bundle_path.with_suffix(".json")
-        bundle_path.write_text(json.dumps(plan, indent=2), encoding="utf-8")
-        return bundle_path
+        """Persist validated Blender operations locally as an executable instruction bundle."""
+        bundle_dir = self.core.config.path("exports_dir") / "Blender"
+        bundle_dir.mkdir(parents=True, exist_ok=True)
+        safe_name = self.core.files.sanitize_filename(Path(filename).stem, fallback="blender_ops_bundle") + ".json"
+        out_path = self.core.files.ensure_safe_path(bundle_dir / safe_name, extra_roots=[bundle_dir])
+        out_path.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+        return out_path

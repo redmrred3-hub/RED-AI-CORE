@@ -383,6 +383,10 @@ class HunyuanImageTo3DEngine:
         safe_stem = self.core.files.sanitize_filename(src.stem, fallback="image")
         raw_glb = out_dir / f"RED_AI_{safe_stem}_{seed_val}.glb"
 
+        # Strip tiny isolated Marching Cubes floaters before UVs/export while preserving speed on high-poly meshes
+        if len(mesh.faces) <= 80000:
+            mesh = self.core.geometry._remove_floaters(mesh, min_face_ratio=0.002)
+
         # Always generate fast box UV coordinates (~0.16s) so Blender & Material engines receive UVMap immediately
         log.info("Generating fast box UVs for generated mesh (%d faces)...", len(mesh.faces))
         mesh = self.core.geometry.generate_uvs(mesh, allow_xatlas=False)

@@ -890,11 +890,11 @@ def build_gradio_interface():
             with gr.Tab("Blender Control", id="blender"):
                 with gr.Row():
                     with gr.Column(scale=1):
-                        b_prompt = gr.Textbox(label="Blender 5.1 Instruction", placeholder="Make a realistic wooden table / Add a camera / Unwrap UVs")
+                        b_prompt = gr.Textbox(label="Blender 5.1 Instruction", placeholder="Rig biped armature + turntable 120 frames / Bake AO + Normal / HOps bevel / Unreal FBX")
                         with gr.Row():
-                            b_q1 = gr.Button("Cube")
-                            b_q2 = gr.Button("Wooden Table")
-                            b_q3 = gr.Button("Lighting")
+                            b_q1 = gr.Button("HOps + BoxCutter")
+                            b_q2 = gr.Button("Bake AO + Normal")
+                            b_q3 = gr.Button("Rig + Turntable")
                             b_q4 = gr.Button("Unreal FBX")
                         b_live = gr.Checkbox(value=False, label="Execute on Live Blender 5.1 Bridge")
                         b_conf = gr.Checkbox(value=False, label="Confirm Destructive Operations")
@@ -904,10 +904,10 @@ def build_gradio_interface():
                         b_cards = gr.HTML(_render_result_card("Blender 5.1 Bridge", [("Mode", "Allowlisted bpy Actions")], "Enter an instruction or pick a preset."))
                 with gr.Accordion("Raw Payload", open=False):
                     b_out = gr.Code(label="Payload JSON", language="json")
-                b_q1.click(lambda: "Create a cube.", outputs=[b_prompt])
-                b_q2.click(lambda: "Make a realistic wooden table.", outputs=[b_prompt])
-                b_q3.click(lambda: "Add a camera and create studio lighting.", outputs=[b_prompt])
-                b_q4.click(lambda: "Prepare this asset for Unreal Engine.", outputs=[b_prompt])
+                b_q1.click(lambda: "Cut 3 vents on front with boxcutter, hard ops bevel width 0.02, unwrap UVs", outputs=[b_prompt])
+                b_q2.click(lambda: "Unwrap UVs, bake AO and normal textures 1024px", outputs=[b_prompt])
+                b_q3.click(lambda: "Add biped rig armature, animate turntable 120 frames, add camera and studio lighting", outputs=[b_prompt])
+                b_q4.click(lambda: "Prepare this asset for Unreal Engine", outputs=[b_prompt])
                 b_btn.click(_blender_run, [b_prompt, b_live, b_conf], [b_cards, b_dl, b_out])
 
             with gr.Tab("Settings"):

@@ -69,6 +69,9 @@ class MaterialRequest(BaseModel):
     image_path: Optional[str] = None
     resolution: int = 512
     prefer_hunyuan_paint: bool = False
+    bake_mesh_maps: bool = True
+    use_blender_cycles: bool = False
+    bake_types: Optional[List[str]] = None
     async_mode: bool = False
 
 
@@ -323,6 +326,15 @@ def create_app(core_instance=None, mount_gradio: bool = False) -> FastAPI:
     @app.post("/api/materials/apply")
     def api_materials_apply(req: MaterialRequest):
         def _exec_material(task_id: Optional[str] = None):
+            if req.use_blender_cycles:
+                return core.texture.bake_maps(
+                    mesh_path=req.mesh_path,
+                    resolution=req.resolution,
+                    preset=req.preset,
+                    prompt=req.prompt,
+                    use_blender_cycles=True,
+                    bake_types=req.bake_types,
+                )
             return core.texture.apply_material(
                 mesh_path=req.mesh_path,
                 prompt=req.prompt,
@@ -330,6 +342,7 @@ def create_app(core_instance=None, mount_gradio: bool = False) -> FastAPI:
                 image_path=req.image_path,
                 resolution=req.resolution,
                 prefer_hunyuan_paint=req.prefer_hunyuan_paint,
+                bake_mesh_maps=req.bake_mesh_maps,
             )
 
         try:
@@ -382,18 +395,35 @@ def create_app(core_instance=None, mount_gradio: bool = False) -> FastAPI:
             if req.operations is not None:
                 ops = core.blender_controller.remap_cross_machine_operations(req.operations, local_mesh_path=req.asset_path)
                 plan = {"operations": ops}
-            else:
-                plan = core.blender_intelligence.translate(
-                    prompt=req.prompt,
-                    asset_path=req.asset_path,
+                if not req.execute:
+                    bundle = core.blender_intelligence.save_instruction_bundle(plan)
+                    return {"plan": plan, "bundle_path": str(bundle), "executed_live": False}
+                exec_res = core.blender_controller.execute_batch(
+                    ops,
                     confirm_destructive=req.confirm_destructive,
+                    local_mesh_path=req.asset_path,
                 )
-                ops = plan["operations"]
+                return {"plan": plan, "execution": exec_res}
+
+            task_plan = core.blender_intelligence.plan(
+                prompt=req.prompt,
+                asset_path=req.asset_path,
+                confirm_destructive=req.confirm_destructive,
+            )
+            plan = core.blender_intelligence._task_plan_to_response(req.prompt, task_plan)
+            if task_plan.needs_clarification:
+                return {
+                    "plan": plan,
+                    "executed_live": False,
+                    "needs_clarification": True,
+                    "clarification_question": task_plan.clarification_question,
+                }
             if not req.execute:
                 bundle = core.blender_intelligence.save_instruction_bundle(plan)
                 return {"plan": plan, "bundle_path": str(bundle), "executed_live": False}
-            exec_res = core.blender_controller.execute_batch(
-                ops,
+            exec_res = core.blender_controller.execute_plan(
+                task_plan,
+                context=core.blender_intelligence.context,
                 confirm_destructive=req.confirm_destructive,
                 local_mesh_path=req.asset_path,
             )

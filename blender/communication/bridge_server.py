@@ -19,24 +19,125 @@ from typing import Any, Dict, List, Optional
 
 ALLOWED_ACTIONS = {
     "ping",
+    "inspect_addons",
     "inspect_scene",
+    "undo_step",
     "create_primitive",
     "build_wooden_table",
     "build_procedural_prop",
     "import_asset",
     "transform_object",
     "modify_geometry",
+    "hardops_workflow",
+    "boxcutter_workflow",
     "create_pbr_material",
     "assign_material",
     "unwrap_uvs",
+    "bake_textures",
+    "create_armature",
+    "animate_object",
+    "bake_animation",
     "setup_camera",
     "setup_lighting",
+    "render_preview",
     "organize_scene",
     "prepare_unreal_export",
     "export_asset",
     "delete_object",
     "clear_scene",
 }
+
+_MODIFIER_RANK = {
+    "ARRAY": 10,
+    "SOLIDIFY": 15,
+    "MIRROR": 20,
+    "SUBSURF": 25,
+    "BOOLEAN": 40,
+    "BEVEL": 70,
+    "EDGE_SPLIT": 80,
+    "WEIGHTED_NORMAL": 90,
+}
+
+
+def _view3d_override(bpy):
+    import contextlib
+
+    wm = getattr(bpy.context, "window_manager", None)
+    if wm is None:
+        return contextlib.nullcontext()
+    for win in wm.windows:
+        screen = win.screen
+        for area in screen.areas:
+            if area.type == "VIEW_3D":
+                region = next((r for r in area.regions if r.type == "WINDOW"), None)
+                kwargs: Dict[str, Any] = {"window": win, "screen": screen, "area": area}
+                if region is not None:
+                    kwargs["region"] = region
+                if bpy.context.active_object is not None:
+                    kwargs["active_object"] = bpy.context.active_object
+                return bpy.context.temp_override(**kwargs)
+    return contextlib.nullcontext()
+
+
+def _push_undo(bpy, label: str) -> None:
+    if not getattr(bpy.app, "background", True):
+        try:
+            bpy.ops.ed.undo_push(message=label[:60])
+        except Exception:
+            pass
+
+
+def _ensure_object_mode(bpy) -> None:
+    obj = bpy.context.active_object
+    if obj is not None and getattr(obj, "mode", "OBJECT") != "OBJECT":
+        with _view3d_override(bpy):
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def _ensure_modifier_order(obj) -> List[str]:
+    if obj is None or not getattr(obj, "modifiers", None):
+        return []
+    order = [m.name for m in sorted(obj.modifiers, key=lambda m: _MODIFIER_RANK.get(m.type, 50))]
+    for dst_idx, name in enumerate(order):
+        src_idx = next((i for i, m in enumerate(obj.modifiers) if m.name == name), dst_idx)
+        if src_idx != dst_idx and hasattr(obj.modifiers, "move"):
+            obj.modifiers.move(src_idx, dst_idx)
+    return [m.name for m in obj.modifiers]
+
+
+def _apply_auto_smooth(bpy, obj, auto_smooth_deg: float = 35.0) -> None:
+    if obj is None or obj.type != "MESH":
+        return
+    for poly in obj.data.polygons:
+        poly.use_smooth = True
+    if hasattr(obj.data, "use_auto_smooth"):
+        obj.data.use_auto_smooth = True
+        obj.data.auto_smooth_angle = math.radians(auto_smooth_deg)
+    elif hasattr(bpy.ops.object, "shade_smooth_by_angle"):
+        try:
+            bpy.context.view_layer.objects.active = obj
+            with _view3d_override(bpy):
+                bpy.ops.object.shade_smooth_by_angle(angle=math.radians(auto_smooth_deg))
+        except Exception:
+            pass
+
+
+def _try_addon_operator(bpy, namespace: str, candidates: List[str]) -> Optional[str]:
+    ns = getattr(bpy.ops, namespace, None)
+    if ns is None:
+        return None
+    for op_name in candidates:
+        op = getattr(ns, op_name, None)
+        if op is None:
+            continue
+        try:
+            with _view3d_override(bpy):
+                res = op("EXEC_DEFAULT")
+            if isinstance(res, set) and ("FINISHED" in res or "RUNNING_MODAL" not in res):
+                return f"{namespace}.{op_name}"
+        except Exception:
+            continue
+    return None
 
 
 def _set_principled_input(bsdf, names: List[str], value: Any) -> bool:
@@ -66,7 +167,10 @@ def _select_only(bpy, obj) -> None:
 
 def execute_bpy_action(action: str, params: Dict[str, Any], confirmed: bool = False) -> Dict[str, Any]:
     import bpy
-    import mathutils
+    try:
+        import mathutils
+    except ImportError:
+        mathutils = None
 
     if action not in ALLOWED_ACTIONS:
         return {"ok": False, "error": f"Disallowed action: {action}"}
@@ -81,28 +185,100 @@ def execute_bpy_action(action: str, params: Dict[str, Any], confirmed: bool = Fa
             "blender_version": ".".join(map(str, bpy.app.version)),
             "scene": bpy.context.scene.name,
             "object_count": len(bpy.data.objects),
+            "actions_count": len(bpy.data.actions),
         }
 
+    if action == "inspect_addons":
+        import addon_utils
+
+        addons = []
+        hops_ok = False
+        bc_ok = False
+        rigify_ok = False
+        for mod in addon_utils.modules():
+            mname = getattr(mod, "__name__", "")
+            info = getattr(mod, "bl_info", {}) or {}
+            loaded, enabled = addon_utils.check(mname)
+            low_m = (mname + " " + str(info.get("name", ""))).lower()
+            if enabled:
+                if "hardops" in low_m or "hops" in low_m or "hard ops" in low_m:
+                    hops_ok = True
+                if "boxcutter" in low_m:
+                    bc_ok = True
+                if "rigify" in low_m:
+                    rigify_ok = True
+            addons.append({"module": mname, "name": info.get("name", mname), "enabled": bool(enabled), "loaded": bool(loaded)})
+        return {
+            "ok": True,
+            "blender_version": ".".join(map(str, bpy.app.version)),
+            "hops_available": hops_ok or hasattr(bpy.ops, "hops") or hasattr(bpy.ops, "hardops"),
+            "boxcutter_available": bc_ok or hasattr(bpy.ops, "bc"),
+            "rigify_available": rigify_ok,
+            "enabled_addons": [a["name"] for a in addons if a["enabled"]],
+        }
+
+    if action == "undo_step":
+        steps = max(1, min(10, int(params.get("steps", 1))))
+        done = 0
+        for _ in range(steps):
+            try:
+                if "FINISHED" in bpy.ops.ed.undo():
+                    done += 1
+            except Exception:
+                break
+        return {"ok": True, "undone": done}
+
+    _push_undo(bpy, f"RED AI: {action}")
+
     if action == "inspect_scene":
+        active_obj = bpy.context.active_object
+        scene = bpy.context.scene
         objects = []
+        cameras = []
+        lights = []
         for obj in bpy.data.objects:
             info = {
                 "name": obj.name,
                 "type": obj.type,
                 "location": [round(float(v), 4) for v in obj.location],
+                "rotation_deg": [round(float(math.degrees(v)), 2) for v in obj.rotation_euler],
+                "scale": [round(float(v), 4) for v in obj.scale],
                 "dimensions": [round(float(v), 4) for v in obj.dimensions],
+                "collections": [c.name for c in getattr(obj, "users_collection", [])],
             }
             if obj.type == "MESH" and obj.data:
                 info["vertices"] = len(obj.data.vertices)
                 info["polygons"] = len(obj.data.polygons)
                 info["uv_layers"] = [uv.name for uv in obj.data.uv_layers]
                 info["materials"] = [m.name for m in obj.data.materials if m]
+                info["modifiers"] = [{"name": m.name, "type": m.type} for m in getattr(obj, "modifiers", [])]
+            elif obj.type == "CAMERA" and obj.data:
+                cam_info = {"name": obj.name, "lens_mm": round(float(obj.data.lens), 2), "lens_type": getattr(obj.data, "type", "PERSP")}
+                cameras.append(cam_info)
+                info.update(cam_info)
+            elif obj.type == "LIGHT" and obj.data:
+                lt_info = {"name": obj.name, "light_type": obj.data.type, "energy": round(float(obj.data.energy), 2)}
+                lights.append(lt_info)
+                info.update(lt_info)
             objects.append(info)
         return {
             "ok": True,
             "blender_version": ".".join(map(str, bpy.app.version)),
-            "unit_scale": bpy.context.scene.unit_settings.scale_length,
-            "render_engine": bpy.context.scene.render.engine,
+            "unit_scale": scene.unit_settings.scale_length,
+            "render_engine": scene.render.engine,
+            "render_settings": {
+                "engine": scene.render.engine,
+                "resolution_x": int(scene.render.resolution_x),
+                "resolution_y": int(scene.render.resolution_y),
+                "active_camera": scene.camera.name if scene.camera else None,
+            },
+            "active_object": active_obj.name if active_obj else None,
+            "selected_objects": [o.name for o in bpy.context.selected_objects],
+            "collections": [c.name for c in bpy.data.collections],
+            "materials": [m.name for m in bpy.data.materials],
+            "cameras": cameras,
+            "lights": lights,
+            "actions_count": len(bpy.data.actions),
             "objects": objects,
         }
 
@@ -121,10 +297,18 @@ def execute_bpy_action(action: str, params: Dict[str, Any], confirmed: bool = Fa
         }
         if prim not in creators:
             return {"ok": False, "error": f"Unknown primitive: {prim}"}
-        creators[prim]()
+        with _view3d_override(bpy):
+            creators[prim]()
         obj = bpy.context.active_object
         if params.get("name"):
             obj.name = str(params["name"])
+        if "scale" in params:
+            obj.scale = tuple(float(v) for v in params["scale"])
+            if params.get("apply_scale"):
+                with _view3d_override(bpy):
+                    bpy.ops.object.transform_apply(scale=True)
+        if "rotation_deg" in params:
+            obj.rotation_euler = tuple(math.radians(float(v)) for v in params["rotation_deg"])
         return {"ok": True, "object_name": obj.name, "polygons": len(obj.data.polygons)}
 
     if action == "build_wooden_table":
@@ -132,6 +316,7 @@ def execute_bpy_action(action: str, params: Dict[str, Any], confirmed: bool = Fa
         width = float(params.get("width_m", 1.8))
         depth = float(params.get("depth_m", 0.95))
         height = float(params.get("height_m", 0.76))
+        legs = int(params.get("legs", 4))
         top_t = 0.06
         leg_w = 0.07
         leg_h = max(0.2, height - top_t)
@@ -143,15 +328,25 @@ def execute_bpy_action(action: str, params: Dict[str, Any], confirmed: bool = Fa
         bpy.ops.object.transform_apply(scale=True)
         created.append(top)
 
-        dx = width * 0.5 - leg_w * 1.1
-        dy = depth * 0.5 - leg_w * 1.1
-        for sx in (-1.0, 1.0):
-            for sy in (-1.0, 1.0):
-                bpy.ops.mesh.primitive_cube_add(size=1.0, location=(sx * dx, sy * dy, leg_h * 0.5))
-                leg = bpy.context.active_object
-                leg.scale = (leg_w, leg_w, leg_h)
-                bpy.ops.object.transform_apply(scale=True)
-                created.append(leg)
+        dx = max(0.1, width * 0.5 - leg_w * 1.1)
+        dy = max(0.1, depth * 0.5 - leg_w * 1.1)
+        if legs == 1:
+            leg_positions = [(0.0, 0.0)]
+        elif legs == 2:
+            leg_positions = [(-dx, 0.0), (dx, 0.0)]
+        elif legs == 3:
+            leg_positions = [(-dx, -dy), (dx, -dy), (0.0, dy)]
+        elif legs == 6:
+            leg_positions = [(sx * dx, sy * dy) for sx in (-1.0, 0.0, 1.0) for sy in (-1.0, 1.0)]
+        else:
+            leg_positions = [(sx * dx, sy * dy) for sx in (-1.0, 1.0) for sy in (-1.0, 1.0)]
+
+        for lx, ly in leg_positions:
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(lx, ly, leg_h * 0.5))
+            leg = bpy.context.active_object
+            leg.scale = (leg_w, leg_w, leg_h)
+            bpy.ops.object.transform_apply(scale=True)
+            created.append(leg)
 
         bpy.ops.object.select_all(action="DESELECT")
         for o in created:
@@ -160,7 +355,20 @@ def execute_bpy_action(action: str, params: Dict[str, Any], confirmed: bool = Fa
         bpy.ops.object.join()
         table = bpy.context.active_object
         table.name = name
-        return {"ok": True, "object_name": table.name, "polygons": len(table.data.polygons)}
+        if params.get("bevel_edges"):
+            mod = table.modifiers.new(name="Table_Bevel", type="BEVEL")
+            mod.width = float(params.get("bevel_width", 0.008))
+            mod.segments = 2
+            mod.limit_method = "ANGLE"
+            mod.angle_limit = math.radians(30.0)
+            bpy.ops.object.modifier_apply(modifier=mod.name)
+        return {
+            "ok": True,
+            "object_name": table.name,
+            "legs": legs,
+            "dimensions": [width, depth, height],
+            "polygons": len(table.data.polygons),
+        }
 
     if action == "build_procedural_prop":
         prop_type = str(params.get("prop_type", "crate")).lower()
@@ -262,13 +470,24 @@ def execute_bpy_action(action: str, params: Dict[str, Any], confirmed: bool = Fa
         obj = _resolve_object(bpy, params.get("object_name"))
         if obj is None:
             return {"ok": False, "error": "No target object found in scene."}
+        is_relative = bool(params.get("relative", False))
         if "location" in params:
-            obj.location = tuple(float(v) for v in params["location"])
+            delta_loc = tuple(float(v) for v in params["location"])
+            obj.location = tuple(a + b for a, b in zip(obj.location, delta_loc)) if is_relative else delta_loc
         if "rotation_deg" in params:
-            obj.rotation_euler = tuple(math.radians(float(v)) for v in params["rotation_deg"])
+            rads = tuple(math.radians(float(v)) for v in params["rotation_deg"])
+            obj.rotation_euler = tuple(a + b for a, b in zip(obj.rotation_euler, rads)) if is_relative else rads
         if "scale" in params:
-            obj.scale = tuple(float(v) for v in params["scale"])
-        return {"ok": True, "object_name": obj.name}
+            s_vec = tuple(float(v) for v in params["scale"])
+            obj.scale = tuple(a * b for a, b in zip(obj.scale, s_vec)) if is_relative else s_vec
+        bpy.context.view_layer.update()
+        return {
+            "ok": True,
+            "object_name": obj.name,
+            "location": [round(float(v), 4) for v in obj.location],
+            "scale": [round(float(v), 4) for v in obj.scale],
+            "dimensions": [round(float(v), 4) for v in obj.dimensions],
+        }
 
     if action == "modify_geometry":
         obj = _resolve_object(bpy, params.get("object_name"))
@@ -277,35 +496,48 @@ def execute_bpy_action(action: str, params: Dict[str, Any], confirmed: bool = Fa
         _select_only(bpy, obj)
         op = str(params.get("operation", "subdivide")).lower()
         if op == "shade_smooth":
-            bpy.ops.object.shade_smooth()
+            _apply_auto_smooth(bpy, obj, float(params.get("auto_smooth_deg", 35.0)))
         elif op == "subdivide":
             mod = obj.modifiers.new(name="RED_AI_Subsurf", type="SUBSURF")
             levels = max(1, min(4, int(params.get("levels", 2))))
             mod.levels = levels
             mod.render_levels = levels
-            bpy.ops.object.modifier_apply(modifier=mod.name)
+            if params.get("apply_modifier", True):
+                bpy.ops.object.modifier_apply(modifier=mod.name)
         elif op == "bevel":
             mod = obj.modifiers.new(name="RED_AI_Bevel", type="BEVEL")
-            mod.width = float(params.get("width", 0.02))
+            mod.width = max(0.0005, float(params.get("width", 0.02)))
             mod.segments = max(1, min(8, int(params.get("segments", 3))))
-            bpy.ops.object.modifier_apply(modifier=mod.name)
+            limit_m = str(params.get("limit_method", "ANGLE")).upper()
+            if limit_m in {"NONE", "ANGLE", "WEIGHT", "VGROUP"}:
+                mod.limit_method = limit_m
+            if mod.limit_method == "ANGLE":
+                mod.angle_limit = math.radians(float(params.get("angle_limit_deg", 30.0)))
+            if hasattr(mod, "harden_normals") and params.get("harden_normals"):
+                mod.harden_normals = True
+            if params.get("apply_modifier", True):
+                bpy.ops.object.modifier_apply(modifier=mod.name)
         elif op == "decimate":
             mod = obj.modifiers.new(name="RED_AI_Decimate", type="DECIMATE")
             mod.ratio = max(0.05, min(1.0, float(params.get("ratio", 0.5))))
-            bpy.ops.object.modifier_apply(modifier=mod.name)
+            if params.get("apply_modifier", True):
+                bpy.ops.object.modifier_apply(modifier=mod.name)
         elif op == "smooth":
             mod = obj.modifiers.new(name="RED_AI_Smooth", type="SMOOTH")
             mod.iterations = max(1, min(20, int(params.get("iterations", 4))))
-            bpy.ops.object.modifier_apply(modifier=mod.name)
+            if params.get("apply_modifier", True):
+                bpy.ops.object.modifier_apply(modifier=mod.name)
         elif op == "solidify":
             mod = obj.modifiers.new(name="RED_AI_Solidify", type="SOLIDIFY")
             mod.thickness = float(params.get("thickness", 0.03))
-            bpy.ops.object.modifier_apply(modifier=mod.name)
+            if params.get("apply_modifier", True):
+                bpy.ops.object.modifier_apply(modifier=mod.name)
         elif op == "remesh":
             mod = obj.modifiers.new(name="RED_AI_Remesh", type="REMESH")
             mod.mode = "VOXEL"
             mod.voxel_size = max(0.005, float(params.get("voxel_size", 0.03)))
-            bpy.ops.object.modifier_apply(modifier=mod.name)
+            if params.get("apply_modifier", True):
+                bpy.ops.object.modifier_apply(modifier=mod.name)
         return {"ok": True, "object_name": obj.name, "polygons": len(obj.data.polygons), "vertices": len(obj.data.vertices)}
 
     if action == "create_pbr_material":
@@ -323,6 +555,10 @@ def execute_bpy_action(action: str, params: Dict[str, Any], confirmed: bool = Fa
         _set_principled_input(bsdf, ["Roughness"], float(params.get("roughness", 0.5)))
         _set_principled_input(bsdf, ["Metallic"], float(params.get("metallic", 0.0)))
         _set_principled_input(bsdf, ["Specular IOR Level", "Specular"], float(params.get("specular", 0.5)))
+        if "emission_color" in params:
+            _set_principled_input(bsdf, ["Emission Color", "Emission"], tuple(float(v) for v in params["emission_color"]))
+        if "emission_strength" in params:
+            _set_principled_input(bsdf, ["Emission Strength"], float(params["emission_strength"]))
         return {"ok": True, "material_name": mat.name}
 
     if action == "assign_material":
@@ -358,24 +594,48 @@ def execute_bpy_action(action: str, params: Dict[str, Any], confirmed: bool = Fa
         return {"ok": True, "object_name": obj.name, "uv_layers": [uv.name for uv in obj.data.uv_layers]}
 
     if action == "setup_camera":
+        cam_name = str(params.get("name", "RED_AI_Camera"))
         loc = tuple(float(v) for v in params.get("location", [4.5, -4.5, 3.0]))
-        target = mathutils.Vector(tuple(float(v) for v in params.get("look_at", [0.0, 0.0, 0.8])))
-        bpy.ops.object.camera_add(location=loc)
-        cam = bpy.context.active_object
-        cam.name = str(params.get("name", "RED_AI_Camera"))
+        if "look_at" in params:
+            target = mathutils.Vector(tuple(float(v) for v in params["look_at"]))
+        else:
+            meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+            if meshes:
+                pts = [o.matrix_world @ mathutils.Vector(c) for o in meshes for c in o.bound_box]
+                target = sum(pts, mathutils.Vector((0.0, 0.0, 0.0))) / len(pts)
+            else:
+                target = mathutils.Vector((0.0, 0.0, 0.8))
+        cam = bpy.data.objects.get(cam_name)
+        if cam is None or cam.type != "CAMERA":
+            bpy.ops.object.camera_add(location=loc)
+            cam = bpy.context.active_object
+            cam.name = cam_name
+        else:
+            cam.location = loc
         cam.data.lens = float(params.get("lens_mm", 50.0))
+        if hasattr(cam.data, "type") and params.get("lens_type") in {"PERSP", "ORTHO"}:
+            cam.data.type = params["lens_type"]
+            if cam.data.type == "ORTHO" and "ortho_scale" in params:
+                cam.data.ortho_scale = float(params["ortho_scale"])
         direction = target - cam.location
         cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
         bpy.context.scene.camera = cam
-        return {"ok": True, "camera_name": cam.name}
+        return {"ok": True, "camera_name": cam.name, "lens_mm": cam.data.lens, "lens_type": getattr(cam.data, "type", "PERSP")}
 
     if action == "setup_lighting":
         rig = str(params.get("rig", "studio_3point")).lower()
         energy = float(params.get("energy", 1000.0))
+        # Avoid duplicate RED AI lighting rigs on repeated calls
+        for old_lt in list(bpy.data.objects):
+            if old_lt.type == "LIGHT" and (
+                old_lt.name.startswith("RED_AI_") or old_lt.name in {"Key_Light", "Fill_Light", "Rim_Light"}
+            ):
+                bpy.data.objects.remove(old_lt, do_unlink=True)
         lights_created = []
         if rig == "sun_sky":
             bpy.ops.object.light_add(type="SUN", location=(5.0, -5.0, 10.0))
             sun = bpy.context.active_object
+            sun.name = "RED_AI_Sun"
             sun.data.energy = 4.0
             lights_created.append(sun.name)
         elif rig == "cyber_neon":
@@ -389,6 +649,32 @@ def execute_bpy_action(action: str, params: Dict[str, Any], confirmed: bool = Fa
                 lt.data.energy = energy
                 lt.data.color = color
                 lt.data.size = 2.0
+                lt.rotation_euler = (mathutils.Vector((0.0, 0.0, 0.8)) - lt.location).to_track_quat("-Z", "Y").to_euler()
+                lights_created.append(lt.name)
+        elif rig in {"low_key", "cinematic"}:
+            for lname, loc, mult, color in [
+                ("RED_AI_CinematicKey", (-3.2, -3.8, 3.4), 1.15, (1.0, 0.90, 0.82)),
+                ("RED_AI_CinematicRim", (2.6, 3.8, 2.8), 1.35, (0.62, 0.80, 1.0)),
+            ]:
+                bpy.ops.object.light_add(type="AREA", location=loc)
+                lt = bpy.context.active_object
+                lt.name = lname
+                lt.data.energy = energy * mult
+                lt.data.color = color
+                lt.data.size = 1.6
+                lt.rotation_euler = (mathutils.Vector((0.0, 0.0, 0.8)) - lt.location).to_track_quat("-Z", "Y").to_euler()
+                lights_created.append(lt.name)
+        elif rig == "high_key":
+            for lname, loc, mult in [
+                ("RED_AI_HighKey_Main", (4.0, -4.0, 5.2), 1.4),
+                ("RED_AI_HighKey_Fill", (-4.2, -3.0, 3.5), 1.1),
+                ("RED_AI_HighKey_Back", (0.0, 4.0, 4.2), 1.0),
+            ]:
+                bpy.ops.object.light_add(type="AREA", location=loc)
+                lt = bpy.context.active_object
+                lt.name = lname
+                lt.data.energy = energy * mult
+                lt.data.size = 3.5
                 lt.rotation_euler = (mathutils.Vector((0.0, 0.0, 0.8)) - lt.location).to_track_quat("-Z", "Y").to_euler()
                 lights_created.append(lt.name)
         else:
@@ -411,7 +697,15 @@ def execute_bpy_action(action: str, params: Dict[str, Any], confirmed: bool = Fa
         col = bpy.data.collections.get(col_name) or bpy.data.collections.new(col_name)
         if col.name not in bpy.context.scene.collection.children:
             bpy.context.scene.collection.children.link(col)
-        return {"ok": True, "collection": col.name}
+        moved = []
+        target_names = params.get("object_names") or ([] if not params.get("move_meshes") else [o.name for o in bpy.data.objects if o.type == "MESH"])
+        for oname in target_names:
+            o = bpy.data.objects.get(str(oname))
+            if o is not None:
+                if o.name not in col.objects:
+                    col.objects.link(o)
+                moved.append(o.name)
+        return {"ok": True, "collection": col.name, "moved_objects": moved}
 
     if action == "prepare_unreal_export":
         obj = _resolve_object(bpy, params.get("object_name"))
@@ -428,6 +722,380 @@ def execute_bpy_action(action: str, params: Dict[str, Any], confirmed: bool = Fa
             bpy.ops.object.mode_set(mode="OBJECT")
         return {"ok": True, "object_name": obj.name, "uv_layers": [u.name for u in obj.data.uv_layers]}
 
+    if action == "hardops_workflow":
+        obj = _resolve_object(bpy, params.get("target") or params.get("object_name"))
+        if obj is None:
+            return {"ok": False, "error": "No target object for Hard Ops workflow."}
+        _ensure_object_mode(bpy)
+        _select_only(bpy, obj)
+        wf = str(params.get("operation", "sharpen")).lower()
+        used = None
+        if params.get("prefer_addon", True):
+            op_map = {
+                "sharpen": ["soft_sharpen", "sharpen"],
+                "bevel_finish": ["bevel", "adjust_bevel"],
+                "weighted_normals": ["weighted_normal"],
+                "clean_mesh": ["clean_mesh"],
+                "smart_apply": ["apply_modifiers"],
+            }
+            if wf in op_map:
+                used = _try_addon_operator(bpy, "hops", op_map[wf]) or _try_addon_operator(bpy, "hardops", op_map[wf])
+        if used is None:
+            if wf in {"sharpen", "bevel_finish"}:
+                bev = obj.modifiers.get("RED_HOps_Bevel") or obj.modifiers.new(name="RED_HOps_Bevel", type="BEVEL")
+                bev.width = max(0.0005, float(params.get("width", 0.02)))
+                bev.segments = max(1, min(8, int(params.get("segments", 3))))
+                bev.limit_method = "ANGLE"
+                bev.angle_limit = math.radians(30.0)
+                bev.harden_normals = True
+                wn = obj.modifiers.get("WeightedNormal") or obj.modifiers.new(name="WeightedNormal", type="WEIGHTED_NORMAL")
+                wn.keep_sharp = True
+                _apply_auto_smooth(bpy, obj, 35.0)
+                _ensure_modifier_order(obj)
+            elif wf == "weighted_normals":
+                _apply_auto_smooth(bpy, obj, 35.0)
+                wn = obj.modifiers.get("WeightedNormal") or obj.modifiers.new(name="WeightedNormal", type="WEIGHTED_NORMAL")
+                wn.keep_sharp = True
+                _ensure_modifier_order(obj)
+            elif wf == "mirror":
+                mir = obj.modifiers.new(name="HOps_Mirror", type="MIRROR")
+                axis = str(params.get("axis", "X")).upper()
+                mir.use_axis = (axis == "X", axis == "Y", axis == "Z")
+                _ensure_modifier_order(obj)
+            elif wf == "array":
+                arr = obj.modifiers.new(name="HOps_Array", type="ARRAY")
+                arr.count = max(1, min(24, int(params.get("count", 3))))
+                _ensure_modifier_order(obj)
+            elif wf == "solidify":
+                sol = obj.modifiers.new(name="HOps_Solidify", type="SOLIDIFY")
+                sol.thickness = float(params.get("thickness", 0.04))
+                _ensure_modifier_order(obj)
+            elif wf == "clean_mesh":
+                bpy.ops.object.mode_set(mode="EDIT")
+                bpy.ops.mesh.select_all(action="SELECT")
+                bpy.ops.mesh.remove_doubles(threshold=0.0005)
+                bpy.ops.mesh.normals_make_consistent(inside=False)
+                bpy.ops.object.mode_set(mode="OBJECT")
+            elif wf == "smart_apply":
+                for mod_name in [m.name for m in list(obj.modifiers)]:
+                    with _view3d_override(bpy):
+                        bpy.ops.object.modifier_apply(modifier=mod_name)
+        return {"ok": True, "object_name": obj.name, "workflow": wf, "addon_used": used, "modifiers": [m.name for m in obj.modifiers]}
+
+    if action == "boxcutter_workflow":
+        target = _resolve_object(bpy, params.get("target") or params.get("object_name"))
+        if target is None or target.type != "MESH":
+            return {"ok": False, "error": "Boxcutter workflow requires an active MESH object."}
+        _ensure_object_mode(bpy)
+        bpy.context.view_layer.update()
+        pts = [target.matrix_world @ mathutils.Vector(c) for c in target.bound_box]
+        lo = mathutils.Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+        hi = mathutils.Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+        c = (lo + hi) * 0.5
+        d = hi - lo
+        dx, dy, dz = max(d.x, 0.05), max(d.y, 0.05), max(d.z, 0.05)
+        side = str(params.get("side", "front")).lower()
+        presets = {
+            "top": ([c.x, c.y, hi.z], [dx * 0.44, dy * 0.44, dz * 0.28], "Z"),
+            "bottom": ([c.x, c.y, lo.z], [dx * 0.44, dy * 0.44, dz * 0.28], "Z"),
+            "front": ([c.x, lo.y, c.z], [dx * 0.46, dz * 0.42, dy * 0.28], "Y"),
+            "back": ([c.x, hi.y, c.z], [dx * 0.46, dz * 0.42, dy * 0.28], "Y"),
+            "left": ([lo.x, c.y, c.z], [dy * 0.46, dz * 0.42, dx * 0.28], "X"),
+            "right": ([hi.x, c.y, c.z], [dy * 0.46, dz * 0.42, dx * 0.28], "X"),
+        }
+        center, size, axis = presets.get(side, presets["front"])
+        wf = str(params.get("operation", "box_cut")).lower()
+        segs = int(params.get("segments", 24))
+        count = max(1, min(16, int(params.get("count", 1))))
+        with _view3d_override(bpy):
+            if wf in {"circle_cut", "ngon_cut"}:
+                v = min(10, max(3, segs)) if wf == "ngon_cut" else segs
+                bpy.ops.mesh.primitive_cylinder_add(vertices=v, radius=max(size[0], size[1]) * 0.5, depth=size[2], location=tuple(center))
+            else:
+                bpy.ops.mesh.primitive_cube_add(size=1.0, location=tuple(center))
+                cu = bpy.context.active_object
+                cu.scale = tuple(size)
+                bpy.ops.object.transform_apply(scale=True)
+        cutter = bpy.context.active_object
+        cutter.name = f"BC_{target.name}_{wf}"
+        if axis == "X":
+            cutter.rotation_euler = (0.0, math.pi / 2.0, 0.0)
+        elif axis == "Y":
+            cutter.rotation_euler = (math.pi / 2.0, 0.0, 0.0)
+        if count > 1:
+            cutter.scale = (1.0 / (count * 0.9), 1.0, 1.0)
+            with _view3d_override(bpy):
+                bpy.ops.object.transform_apply(scale=True)
+            arr = cutter.modifiers.new(name="BC_Array", type="ARRAY")
+            arr.count = count
+            arr.relative_offset_displace = (1.4, 0.0, 0.0)
+        if wf == "inset_cut":
+            sol = cutter.modifiers.new(name="BC_Solidify", type="SOLIDIFY")
+            sol.thickness = min(size[0], size[1]) * 0.14
+        cutter.display_type = "WIRE"
+        cutter.hide_render = True
+        mod = target.modifiers.new(name=f"BC_{wf}", type="BOOLEAN")
+        mod.operation = "DIFFERENCE"
+        mod.object = cutter
+        _ensure_modifier_order(target)
+        if params.get("apply_cut"):
+            _select_only(bpy, target)
+            if not _try_addon_operator(bpy, "bc", ["smart_apply"]):
+                with _view3d_override(bpy):
+                    bpy.ops.object.modifier_apply(modifier=mod.name)
+        if params.get("bevel_after", True):
+            bev = target.modifiers.get("RED_HOps_Bevel") or target.modifiers.new(name="RED_HOps_Bevel", type="BEVEL")
+            bev.width = 0.015
+            bev.segments = 3
+            bev.limit_method = "ANGLE"
+            bev.angle_limit = math.radians(30.0)
+            bev.harden_normals = True
+            wn = target.modifiers.get("WeightedNormal") or target.modifiers.new(name="WeightedNormal", type="WEIGHTED_NORMAL")
+            wn.keep_sharp = True
+            _apply_auto_smooth(bpy, target, 35.0)
+            _ensure_modifier_order(target)
+        return {"ok": True, "object_name": target.name, "cutter": cutter.name, "workflow": wf, "side": side, "count": count}
+
+    if action == "create_armature":
+        target = _resolve_object(bpy, params.get("target") or params.get("object_name"))
+        _ensure_object_mode(bpy)
+        if target is not None and target.type == "MESH":
+            bpy.context.view_layer.update()
+            pts = [target.matrix_world @ mathutils.Vector(c) for c in target.bound_box]
+            lo = mathutils.Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+            hi = mathutils.Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+            base = mathutils.Vector(((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5, lo.z))
+            span_z = max(hi.z - lo.z, 0.5)
+            span_x = max(hi.x - lo.x, 0.4)
+        else:
+            base = mathutils.Vector((0.0, 0.0, 0.0))
+            span_z, span_x = 2.0, 1.0
+
+        with _view3d_override(bpy):
+            bpy.ops.object.armature_add(enter_editmode=True, location=tuple(base))
+        arm = bpy.context.active_object
+        arm.name = str(params.get("name", "RED_AI_Armature"))
+        arm.show_in_front = True
+        ed = arm.data.edit_bones
+        ed.remove(ed[0])
+        preset = str(params.get("preset", "spine_chain")).lower()
+        if preset == "biped_simple":
+            pelvis = ed.new("Pelvis")
+            pelvis.head, pelvis.tail = (0.0, 0.0, span_z * 0.42), (0.0, 0.0, span_z * 0.56)
+            spine = ed.new("Spine")
+            spine.head, spine.tail, spine.parent = pelvis.tail, (0.0, 0.0, span_z * 0.78), pelvis
+            spine.use_connect = True
+            head = ed.new("Head")
+            head.head, head.tail, head.parent = spine.tail, (0.0, 0.0, span_z * 0.98), spine
+            head.use_connect = True
+            for side_sign, suffix in ((1.0, "L"), (-1.0, "R")):
+                arm_b = ed.new(f"Arm.{suffix}")
+                arm_b.head = (side_sign * span_x * 0.25, 0.0, span_z * 0.74)
+                arm_b.tail = (side_sign * span_x * 0.48, 0.0, span_z * 0.48)
+                arm_b.parent = spine
+                leg_b = ed.new(f"Leg.{suffix}")
+                leg_b.head = (side_sign * span_x * 0.14, 0.0, span_z * 0.42)
+                leg_b.tail = (side_sign * span_x * 0.14, 0.0, span_z * 0.02)
+                leg_b.parent = pelvis
+        else:
+            count = 1 if preset == "single_bone" else max(2, int(params.get("bones_count", 3)))
+            step = span_z / count
+            parent_b = None
+            for i in range(count):
+                b = ed.new(f"Bone_{i+1:02d}")
+                b.head = (0.0, 0.0, i * step)
+                b.tail = (0.0, 0.0, (i + 1) * step)
+                if parent_b is not None:
+                    b.parent = parent_b
+                    b.use_connect = True
+                parent_b = b
+        with _view3d_override(bpy):
+            bpy.ops.object.mode_set(mode="OBJECT")
+        bind = str(params.get("bind_weights", "AUTOMATIC")).upper()
+        if target is not None and target.type == "MESH" and bind != "NONE":
+            _select_only(bpy, target)
+            arm.select_set(True)
+            bpy.context.view_layer.objects.active = arm
+            with _view3d_override(bpy):
+                bpy.ops.object.parent_set(type="ARMATURE_AUTO" if bind == "AUTOMATIC" else "ARMATURE_ENVELOPE")
+        return {"ok": True, "armature_name": arm.name, "bones": len(arm.data.bones), "bound_to": target.name if target else None, "preset": preset}
+
+    if action == "animate_object":
+        scene = bpy.context.scene
+        f_start = max(1, int(params.get("frame_start", 1)))
+        f_end = max(f_start + 8, int(params.get("frame_end", 120)))
+        fps = max(12, int(params.get("fps", 24)))
+        scene.frame_start = f_start
+        scene.frame_end = f_end
+        scene.render.fps = fps
+        obj = _resolve_object(bpy, params.get("target") or params.get("object_name"))
+        if obj is None:
+            return {"ok": False, "error": "No object or armature to animate."}
+        preset = str(params.get("preset", "turntable")).lower()
+        axis_idx = {"X": 0, "Y": 1, "Z": 2}[str(params.get("axis", "Z")).upper()]
+        amp = float(params.get("amplitude", 1.0))
+        mid = (f_start + f_end) // 2
+        if preset == "turntable":
+            obj.rotation_mode = "XYZ"
+            base = list(obj.rotation_euler)
+            scene.frame_set(f_start)
+            obj.rotation_euler = tuple(base)
+            obj.keyframe_insert(data_path="rotation_euler", index=axis_idx, frame=f_start)
+            scene.frame_set(f_end)
+            end = list(base)
+            end[axis_idx] += 2.0 * math.pi
+            obj.rotation_euler = tuple(end)
+            obj.keyframe_insert(data_path="rotation_euler", index=axis_idx, frame=f_end)
+            if obj.animation_data and obj.animation_data.action and hasattr(obj.animation_data.action, "fcurves"):
+                for fc in obj.animation_data.action.fcurves:
+                    for kp in fc.keyframe_points:
+                        kp.interpolation = "LINEAR"
+        elif preset in {"hover", "idle_breathe", "walk_bounce"}:
+            base_loc = list(obj.location)
+            base_scale = list(obj.scale)
+            delta_z = (0.28 if preset == "hover" else (0.14 if preset == "walk_bounce" else 0.04)) * amp
+            cycles = 2 if preset == "walk_bounce" else 1
+            for k in range(cycles * 2 + 1):
+                fr = f_start + int(round((f_end - f_start) * (k / (cycles * 2))))
+                scene.frame_set(fr)
+                up = (k % 2 == 1)
+                obj.location = (base_loc[0], base_loc[1], base_loc[2] + (delta_z if up else 0.0))
+                obj.keyframe_insert(data_path="location", frame=fr)
+                if preset == "idle_breathe":
+                    s_mul = 1.0 + (0.04 * amp if up else 0.0)
+                    obj.scale = (base_scale[0] * s_mul, base_scale[1] * s_mul, base_scale[2] * s_mul)
+                    obj.keyframe_insert(data_path="scale", frame=fr)
+        elif preset in {"wave", "recoil", "pulse"}:
+            target_obj = obj
+            if obj.type != "ARMATURE":
+                arms = [o for o in bpy.data.objects if o.type == "ARMATURE"]
+                if arms and preset == "wave":
+                    target_obj = arms[0]
+            if target_obj.type == "ARMATURE" and target_obj.pose and len(target_obj.pose.bones):
+                pb = target_obj.pose.bones[-1]
+                pb.rotation_mode = "XYZ"
+                for k, angle_deg in enumerate((0.0, 42.0 * amp, -20.0 * amp, 38.0 * amp, 0.0)):
+                    fr = f_start + int(round((f_end - f_start) * (k / 4)))
+                    scene.frame_set(fr)
+                    pb.rotation_euler = (math.radians(angle_deg), 0.0, 0.0)
+                    pb.keyframe_insert(data_path="rotation_euler", frame=fr)
+            else:
+                base_rot = list(obj.rotation_euler)
+                base_scale = list(obj.scale)
+                for k, mult in enumerate((0.0, 1.0, 0.0, -0.5, 0.0)):
+                    fr = f_start + int(round((f_end - f_start) * (k / 4)))
+                    scene.frame_set(fr)
+                    if preset == "pulse":
+                        s = 1.0 + 0.12 * abs(mult) * amp
+                        obj.scale = (base_scale[0] * s, base_scale[1] * s, base_scale[2] * s)
+                        obj.keyframe_insert(data_path="scale", frame=fr)
+                    else:
+                        r = list(base_rot)
+                        r[axis_idx] += math.radians(28.0 * mult * amp)
+                        obj.rotation_euler = tuple(r)
+                        obj.keyframe_insert(data_path="rotation_euler", frame=fr)
+        scene.frame_set(f_start)
+        return {"ok": True, "object_name": obj.name, "preset": preset, "frames": [f_start, f_end], "fps": fps}
+
+    if action == "bake_animation":
+        obj = _resolve_object(bpy, params.get("target") or params.get("object_name"))
+        if obj is None:
+            return {"ok": False, "error": "No object/armature to bake animation for."}
+        _ensure_object_mode(bpy)
+        _select_only(bpy, obj)
+        f_start = max(1, int(params.get("frame_start", bpy.context.scene.frame_start)))
+        f_end = max(f_start + 1, int(params.get("frame_end", bpy.context.scene.frame_end)))
+        bake_types = {"POSE", "OBJECT"} if obj.type == "ARMATURE" else {"OBJECT"}
+        with _view3d_override(bpy):
+            bpy.ops.nla.bake(
+                frame_start=f_start,
+                frame_end=f_end,
+                only_selected=True,
+                visual_keying=True,
+                clear_constraints=bool(params.get("clear_constraints", False)),
+                use_current_action=True,
+                bake_types=bake_types,
+            )
+        return {"ok": True, "object_name": obj.name, "baked_frames": [f_start, f_end], "bake_types": sorted(bake_types)}
+
+    if action == "bake_textures":
+        obj = _resolve_object(bpy, params.get("target") or params.get("object_name"))
+        if obj is None or obj.type != "MESH":
+            return {"ok": False, "error": "Texture baking requires a MESH object."}
+        _ensure_object_mode(bpy)
+        _select_only(bpy, obj)
+        if len(obj.data.uv_layers) == 0:
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            try:
+                bpy.ops.uv.smart_project(angle_limit=math.radians(66.0), island_margin=0.02)
+            finally:
+                bpy.ops.object.mode_set(mode="OBJECT")
+
+        out_dir = Path(str(params["output_dir"]))
+        out_dir.mkdir(parents=True, exist_ok=True)
+        res = int(params.get("resolution", 1024))
+        samples = int(params.get("samples", 32))
+        margin = int(params.get("margin", 8))
+        bake_types = list(params.get("bake_types") or ["AO", "NORMAL"])
+
+        if not obj.data.materials:
+            mat = bpy.data.materials.new(name=f"{obj.name}_BakeMat")
+            mat.use_nodes = True
+            obj.data.materials.append(mat)
+        mat = obj.data.materials[0]
+        mat.use_nodes = True
+        tree = mat.node_tree
+
+        scene = bpy.context.scene
+        prev_engine = scene.render.engine
+        prev_samples = getattr(scene.cycles, "samples", 32)
+        saved_files: Dict[str, str] = {}
+        try:
+            scene.render.engine = "CYCLES"
+            scene.cycles.samples = samples
+            scene.render.bake.margin = margin
+            for btype in bake_types:
+                img_name = f"{obj.name}_{btype}"
+                img = bpy.data.images.new(img_name, width=res, height=res, is_data=(btype in {"AO", "NORMAL", "ROUGHNESS"}))
+                tex_node = tree.nodes.new(type="ShaderNodeTexImage")
+                tex_node.image = img
+                tree.nodes.active = tex_node
+                try:
+                    with _view3d_override(bpy):
+                        bpy.ops.object.bake(type=btype, margin=margin, use_clear=True)
+                    out_file = out_dir / f"{obj.name}_{btype.lower()}.png"
+                    img.file_format = "PNG"
+                    img.filepath_raw = str(out_file)
+                    img.save()
+                    saved_files[btype.lower()] = str(out_file)
+                finally:
+                    if not params.get("wire_material", True):
+                        tree.nodes.remove(tex_node)
+        finally:
+            scene.render.engine = prev_engine
+            if hasattr(scene, "cycles"):
+                scene.cycles.samples = prev_samples
+        return {"ok": True, "object_name": obj.name, "resolution": res, "samples": samples, "baked_files": saved_files}
+
+    if action == "render_preview":
+        scene = bpy.context.scene
+        fp = Path(str(params["filepath"]))
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        if scene.camera is None:
+            execute_bpy_action("setup_camera", {"location": [4.5, -4.5, 3.0], "look_at": [0.0, 0.0, 0.8]})
+        if not any(o.type == "LIGHT" for o in scene.objects):
+            execute_bpy_action("setup_lighting", {"rig": "studio_3point", "energy": 1200.0})
+        engines = [e.identifier for e in scene.render.bl_rna.properties["engine"].enum_items]
+        scene.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in engines else ("BLENDER_EEVEE" if "BLENDER_EEVEE" in engines else "CYCLES")
+        res = int(params.get("resolution", 768))
+        scene.render.resolution_x = scene.render.resolution_y = res
+        scene.render.resolution_percentage = 100
+        scene.render.image_settings.file_format = "PNG"
+        scene.render.filepath = str(fp)
+        bpy.ops.render.render(write_still=True)
+        return {"ok": True, "filepath": str(fp), "engine": scene.render.engine, "size_bytes": fp.stat().st_size if fp.is_file() else 0}
+
     if action == "export_asset":
         filepath = Path(str(params["filepath"]))
         filepath.parent.mkdir(parents=True, exist_ok=True)
@@ -442,9 +1110,16 @@ def execute_bpy_action(action: str, params: Dict[str, Any], confirmed: bool = Fa
                 axis_up="Y",
                 mesh_smooth_type="FACE",
                 add_leaf_bones=False,
+                bake_anim=True,
+                bake_anim_use_all_actions=True,
+                bake_anim_simplify_factor=0.0,
             )
         elif fmt in {"glb", "gltf"}:
-            bpy.ops.export_scene.gltf(filepath=str(filepath), export_format="GLB" if fmt == "glb" else "GLTF_SEPARATE")
+            bpy.ops.export_scene.gltf(
+                filepath=str(filepath),
+                export_format="GLB" if fmt == "glb" else "GLTF_SEPARATE",
+                export_animations=True,
+            )
         elif fmt == "obj":
             if hasattr(bpy.ops.wm, "obj_export"):
                 bpy.ops.wm.obj_export(filepath=str(filepath))

@@ -52,6 +52,15 @@ class BlenderController:
         configured = str(self.core.config.get("blender.executable_path", "") or "").strip()
         if configured:
             candidates.append(Path(configured))
+        local_cfg = self.core.config.path("repo_root") / ".redai-local.json"
+        if local_cfg.is_file():
+            try:
+                import json
+                local_exe = str(json.loads(local_cfg.read_text(encoding="utf-8")).get("blender", "") or "").strip()
+                if local_exe:
+                    candidates.append(Path(local_exe))
+            except Exception:
+                pass
         env_exe = os.environ.get("BLENDER_EXECUTABLE", "").strip()
         if env_exe:
             candidates.append(Path(env_exe))
@@ -80,6 +89,8 @@ class BlenderController:
             except Exception:
                 pass
 
+            for direct_root in (Path("D:\\blender.exe"), Path("C:\\blender.exe")):
+                candidates.append(direct_root)
             for root in (
                 Path(r"C:\Program Files\Blender Foundation"),
                 Path(r"D:\Program Files\Blender Foundation"),
@@ -87,24 +98,30 @@ class BlenderController:
                 Path(r"D:\SteamLibrary\steamapps\common\Blender"),
                 Path.home() / "AppData" / "Local" / "Programs" / "Blender Foundation",
             ):
-                if root.is_dir():
-                    direct = root / "blender.exe"
-                    if direct.is_file():
+                try:
+                    if root.is_dir():
+                        direct = root / "blender.exe"
                         candidates.append(direct)
-                    for sub in sorted(root.iterdir(), reverse=True):
-                        if sub.is_dir():
-                            exe = sub / "blender.exe"
-                            if exe.is_file():
-                                candidates.append(exe)
+                        for sub in sorted(root.iterdir(), reverse=True):
+                            try:
+                                if sub.is_dir():
+                                    candidates.append(sub / "blender.exe")
+                            except OSError:
+                                continue
+                except OSError:
+                    continue
         else:
             for p in (Path("/usr/bin/blender"), Path("/usr/local/bin/blender"), Path("/snap/bin/blender")):
                 candidates.append(p)
 
         detected_path: Optional[Path] = None
         for cand in candidates:
-            if cand.is_file():
-                detected_path = cand
-                break
+            try:
+                if cand.is_file():
+                    detected_path = cand
+                    break
+            except OSError:
+                continue
 
         version_text = None
         if detected_path is not None:
@@ -300,6 +317,17 @@ class BlenderController:
                 params["format"] = fmt
                 params["filepath"] = str((local_export_dir / f"{safe_stem}.{fmt}").resolve())
 
+            elif action == "bake_textures":
+                bake_dir = self.core.config.path("exports_dir") / "Baked"
+                bake_dir.mkdir(parents=True, exist_ok=True)
+                params["output_dir"] = str(bake_dir.resolve())
+
+            elif action == "render_preview":
+                render_dir = self.core.config.path("exports_dir") / "Renders"
+                render_dir.mkdir(parents=True, exist_ok=True)
+                fname = Path(str(params.get("filepath", "") or "preview.png").replace("\\", "/")).name or "preview.png"
+                params["filepath"] = str((render_dir / fname).resolve())
+
             remapped.append(op)
         return remapped
 
@@ -332,6 +360,34 @@ class BlenderController:
             "operation_count": len(results),
             "results": results,
         }
+
+    def execute_plan(
+        self,
+        task_plan: Any,
+        context: Any = None,
+        *,
+        confirm_destructive: bool = False,
+        save_bundle_if_offline: bool = True,
+        local_mesh_path: Optional[Path | str] = None,
+    ) -> Dict[str, Any]:
+        """Execute a Stage-9 TaskPlan step-by-step with verification and bounded self-correction."""
+        from blender.operations.planner import ConversationContextManager, ExecutionFeedbackEngine
+
+        ctx = context if context is not None else getattr(getattr(self.core, "blender_intelligence", None), "context", None)
+        if ctx is None:
+            ctx = ConversationContextManager()
+
+        res = ExecutionFeedbackEngine.execute(
+            task_plan,
+            self,
+            ctx,
+            confirm_destructive=confirm_destructive,
+            local_mesh_path=local_mesh_path,
+        )
+        if not res.get("executed_live") and res.get("status") == "offline_planned" and save_bundle_if_offline and getattr(task_plan, "operations", None):
+            bundle_path = self.core.blender_intelligence.save_instruction_bundle(task_plan.to_dict())
+            res["bundle_path"] = str(bundle_path)
+        return res
 
     def inspect_scene(self) -> Dict[str, Any]:
         return self.execute_operation({"action": "inspect_scene", "params": {}})

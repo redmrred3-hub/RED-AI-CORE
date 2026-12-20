@@ -359,7 +359,12 @@
               <option value="512">512 x 512 (Fast)</option>
               <option value="1024" selected>1024 x 1024 (Standard)</option>
             </select>
-            <button class="btn-primary" id="btnApplyMaterial">Apply PBR Material</button>
+            <label class="checkbox-row"><input type="checkbox" id="matBakeMesh" checked /> Bake 3D mesh Ambient Occlusion &amp; Edge Curvature into maps</label>
+            <div class="row-actions">
+              <button class="btn-primary" id="btnApplyMaterial">Apply &amp; Bake PBR Maps</button>
+              <button class="btn-secondary" id="btnBakeCycles" type="button">Bake Cycles (Live Blender)</button>
+            </div>
+            <div id="matBakedLinks" class="row-actions"></div>
             <pre class="code-box" id="matResultBox">Select or generate a mesh to apply materials.</pre>
           </div>
           <div class="card">
@@ -402,13 +407,15 @@
             <p class="muted">Generate a model on Kaggle (.glb), transfer to PC, then run cleanup, UVs, PBR materials, or Unreal FBX export in Blender 5.1.</p>
             <div class="row-actions" id="blPresetChips">
               <button type="button" class="chip-btn" data-bl-prompt="Open Blender and import this model">Import Active GLB</button>
-              <button type="button" class="chip-btn" data-bl-prompt="Unwrap UVs and shade smooth">Unwrap UVs + Smooth</button>
-              <button type="button" class="chip-btn" data-bl-prompt="Add a camera and studio lighting">Camera + Lighting</button>
-              <button type="button" class="chip-btn" data-bl-prompt="Make a realistic wooden table">Wooden Table</button>
+              <button type="button" class="chip-btn" data-bl-prompt="Cut 3 vents on front with boxcutter, hard ops bevel width 0.02, unwrap UVs">HOps + BoxCutter</button>
+              <button type="button" class="chip-btn" data-bl-prompt="Unwrap UVs, bake AO and normal textures 1024px">Bake AO + Normal</button>
+              <button type="button" class="chip-btn" data-bl-prompt="Add biped rig armature, animate turntable 120 frames, add camera and studio lighting">Rig + Turntable</button>
+              <button type="button" class="chip-btn" data-bl-prompt="Add biped rig armature, animate wave 72 frames, bake animation">Wave + Bake Anim</button>
+              <button type="button" class="chip-btn" data-bl-prompt="Add camera and cyber neon lighting, render preview">Render Preview</button>
               <button type="button" class="chip-btn" data-bl-prompt="Prepare this asset for Unreal Engine">Unreal .FBX Export</button>
             </div>
             <label>Blender Instruction</label>
-            <textarea id="blenderPrompt" rows="3" placeholder="Open Blender and import this model / Unwrap UVs / Apply oak wood material / Prepare for Unreal Engine"></textarea>
+            <textarea id="blenderPrompt" rows="3" placeholder="Rig armature + animate turntable 120 frames / Bake AO + Normal / HOps bevel / Prepare Unreal FBX"></textarea>
             <div class="row-actions">
               <button class="btn-secondary" id="btnBlenderPlan">Translate Plan</button>
               <button class="btn-primary" id="btnBlenderExec">Execute / Export Bundle</button>
@@ -416,6 +423,7 @@
             </div>
             <label class="checkbox-row"><input type="checkbox" id="blenderLiveExec" checked /> Execute on live Blender 5.1 bridge (auto-exports bundle when offline)</label>
             <label class="checkbox-row"><input type="checkbox" id="blenderConfirmDestructive" /> Confirm destructive scene actions (delete/clear)</label>
+            <img id="blRenderPreview" class="thumb-preview hidden" alt="Blender render preview" />
             <pre class="code-box" id="blenderOutput"></pre>
           </div>
 

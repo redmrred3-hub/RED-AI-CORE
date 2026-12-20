@@ -131,7 +131,9 @@ def workflow_suggestions(
         suggestions.append("Inspect this mesh topology and UV readiness")
 
     if not has_material:
-        suggestions.append("Apply weathered military armor PBR material to this model")
+        suggestions.append("Bake AO + Curvature and apply weathered military armor PBR material")
+    else:
+        suggestions.append("Rig armature, animate turntable 120 frames, and bake AO in Blender")
 
     suggestions.append("Prepare this model for Unreal Engine 5.8")
     suggestions.append("Open Blender and add a camera and studio lighting for this object")
